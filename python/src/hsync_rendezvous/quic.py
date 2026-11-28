@@ -14,8 +14,8 @@ import asyncio
 from collections.abc import Callable
 from typing import Any
 
-from aioquic.asyncio import serve
 from aioquic.asyncio.protocol import QuicConnectionProtocol
+from aioquic.asyncio.server import QuicServer
 from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.events import ConnectionTerminated, QuicEvent
 from hsync_common.protocol.rendezvous import RDV_ALPN, RDV_IDLE_TIMEOUT
@@ -31,9 +31,11 @@ from hsync_rendezvous.limits import (
     MAX_STREAM_DATA_BYTES,
 )
 from hsync_rendezvous.session import serve_rdv_session
+from hsync_rendezvous.stun import StunResponder
 
 __all__ = [
     "RendezvousQuicProtocol",
+    "RendezvousQuicServer",
     "build_quic_configuration",
     "protocol_factory",
     "serve_quic_port",
@@ -213,6 +215,42 @@ def protocol_factory(
     return _create
 
 
+class RendezvousQuicServer(QuicServer):
+    """The QUIC/UDP listener with the STUN responder in front of aioquic.
+
+    aioquic routes a datagram by its destination connection id and silently drops
+    whatever it cannot parse, so the binding requests of the direct data plane
+    have to be answered here: at this layer a datagram still belongs to no
+    connection. Everything that is not STUN is handed to ``QuicServer`` unchanged,
+    including the RETRY/version-negotiation paths.
+    """
+
+    def __init__(
+        self,
+        *,
+        configuration: QuicConfiguration,
+        create_protocol: Callable[[Any, Any], Any] | None = None,
+        retry: bool = False,
+        stun: StunResponder | None = None,
+    ) -> None:
+        super().__init__(
+            configuration=configuration,
+            create_protocol=create_protocol or QuicConnectionProtocol,
+            retry=retry,
+        )
+        self.stun = stun
+
+    def datagram_received(self, data: bytes | str, addr: Any) -> None:
+        stun = self.stun
+        if (
+            stun is not None
+            and isinstance(data, bytes)
+            and stun.handle(data, addr, self._transport)
+        ):
+            return
+        super().datagram_received(data, addr)
+
+
 async def serve_quic_port(
     port: int,
     *,
@@ -220,14 +258,23 @@ async def serve_quic_port(
     config: QuicConfiguration,
     retry: bool,
     factory: Callable[[Any, Any], Any],
+    stun: StunResponder | None = None,
 ) -> tuple[Any, int]:
-    """Bind one QUIC/UDP listener; returns ``(server, real_bound_port)``."""
-    server = await serve(
-        host,
-        port,
-        configuration=config,
-        retry=retry,
-        create_protocol=factory,
+    """Bind one QUIC/UDP listener; returns ``(server, real_bound_port)``.
+
+    Mirrors :func:`aioquic.asyncio.serve` but builds :class:`RendezvousQuicServer`,
+    so the STUN responder sees every datagram before aioquic's connection-id
+    demultiplexing drops it.
+    """
+    loop = asyncio.get_running_loop()
+    _, server = await loop.create_datagram_endpoint(
+        lambda: RendezvousQuicServer(
+            configuration=config,
+            create_protocol=factory,
+            retry=retry,
+            stun=stun,
+        ),
+        local_addr=(host, port),
     )
     transport = server._transport
     sockname = transport.get_extra_info("sockname") if transport is not None else None

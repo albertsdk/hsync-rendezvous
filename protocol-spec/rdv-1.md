@@ -49,6 +49,39 @@ use one transport only. The trust model is unchanged: one pin keyed by
 - **Every frame** carries the common header `{protocol_version, type, ...}`;
   the server routes on `type` and rejects anything else (rigid validator).
 
+## STUN endpoint discovery (UDP)
+
+The **QUIC/UDP** listener also answers **STUN** (RFC 5389) on the same socket, so a
+peer learns the server-reflexive address of the UDP socket it will punch from
+*before* it owns a QUIC connection. TLS/TCP has no equivalent: a peer behind NAT
+needs no inbound observation on a stream it initiated.
+
+- **Demultiplexing**: a datagram whose first two bytes are `0x00 0x01` (binding
+  request), whose bytes 4–7 are the magic cookie `0x2112A442`, whose attribute
+  length is a multiple of four and within the node's bound
+  (`python/src/hsync_rendezvous/limits.py::STUN_MAX_REQUEST_BYTES`), and that has
+  no trailing bytes is STUN; everything else goes to the QUIC stack unchanged. The
+  check runs **before** aioquic's connection-id demultiplexing (a binding request
+  has no connection id to route on).
+- **Request**: exactly the 20-byte header (type `0x0001`, length, magic cookie,
+  random 12-byte transaction id) plus attributes, none of which the node reads.
+- **Response**: type `0x0101`, the **same** transaction id, one
+  `XOR-MAPPED-ADDRESS` (0x0020) attribute computed from the datagram's source
+  endpoint — family `0x01` IPv4 (32-byte answer) or `0x02` IPv6 (44-byte answer),
+  XOR against the magic cookie, and the transaction id too for IPv6. An
+  IPv4-mapped IPv6 source (`::ffff:a.b.c.d`) is answered as IPv4.
+- **No authentication**: no `MESSAGE-INTEGRITY`, no `FINGERPRINT`. The answer
+  reveals only the requester's own endpoint, so it grants no information about
+  other peers, buckets or the node.
+- **Bounded**: a per-source token bucket (`STUN_RATE_PER_SECOND` /
+  `STUN_BURST_PER_IP` / `STUN_MAX_TRACKED_IPS` in
+  `python/src/hsync_rendezvous/limits.py`) is the amplification ceiling (20-byte
+  request → 32-byte answer). Over budget the datagram is dropped **silently**
+  (never answered, never handed to QUIC).
+- **Toggle**: `--no-stun` (`HSYNC_RENDEZVOUS_STUN=0`) disables the responder, and
+  a binding request is then dropped as any unparseable UDP datagram. The default
+  is on: the direct data plane needs it.
+
 ## Address validation
 
 - Server requires QUIC `RETRY` + `address_validation_token` before allocating connection state (anti-amplification).

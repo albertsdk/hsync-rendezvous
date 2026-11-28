@@ -120,6 +120,8 @@ _DEFAULT_PRIVATE_ENV = "HSYNC_RENDEZVOUS_PRIVATE"
 # service manager or container pick one without a flag.
 _DEFAULT_UDP_ENV = "HSYNC_RENDEZVOUS_UDP"
 _DEFAULT_TCP_ENV = "HSYNC_RENDEZVOUS_TCP"
+# STUN responder on the QUIC/UDP port (on by default).
+_DEFAULT_STUN_ENV = "HSYNC_RENDEZVOUS_STUN"
 # Data relay (on by default). One switch plus the bounds that keep a public
 # node from becoming a free CDN: idle timeout, per-session byte cap and global
 # byte rate.
@@ -496,6 +498,16 @@ def run(
             "Serve the TLS/TCP listener on the same ports (on by default; disable with --no-tcp)."
         ),
     ),
+    stun: bool = typer.Option(
+        True,
+        "--stun/--no-stun",
+        envvar=_DEFAULT_STUN_ENV,
+        help=(
+            "Answer STUN binding requests on the QUIC/UDP port (on by default; disable "
+            "with --no-stun) so peers learn their public udp endpoint for the direct "
+            "data plane."
+        ),
+    ),
 ) -> None:
     """Run the rendezvous node: one or more listeners per transport (rdv/1)."""
     resolved_host, resolved_ports = _resolve_listeners(listen_host, listen_port, listen_ports)
@@ -586,6 +598,7 @@ def run(
         f"  rate limit: {'disabled' if no_rate_limit else 'enabled'}\n"
         f"  upnp      : {'enabled (zero-touch)' if upnp else 'disabled'}\n"
         f"  relay     : {_relay_display(relay, relay_bandwidth, relay_session_bytes, relay_idle_timeout)}\n"
+        f"  stun      : {'enabled (udp endpoint discovery)' if stun else 'disabled'}\n"
         f"  metrics   : {_metrics_display(metrics_endpoint)}\n"
         f"  stats     : {stats_file or '(off)'} every {stats_interval}s"
     )
@@ -616,6 +629,7 @@ def run(
                 stats_interval=float(stats_interval),
                 udp=udp,
                 tcp=tcp,
+                stun=stun,
             )
         )
     except (KeyboardInterrupt, asyncio.CancelledError):
@@ -701,6 +715,7 @@ async def _bind_transports(
     connection_guard: ConnectionGuard | None,
     udp: bool,
     tcp: bool,
+    stun: bool,
 ) -> tuple[list[Any], list[int], NodeIdentity | None, list[BindError]]:
     """Bind every enabled transport; return the servers, ports and failures."""
     specs = (
@@ -736,6 +751,7 @@ async def _bind_transports(
             connection_guard=connection_guard,
             what=what,
             bind_advice=bind_advice,
+            stun=stun,
         )
         if failure is not None:
             bind_errors.append(failure)
@@ -760,6 +776,7 @@ async def _async_main(
     stats_interval: float = 15.0,
     udp: bool = True,
     tcp: bool = True,
+    stun: bool = True,
 ) -> None:
     # The handler owns the aggregate counters; the guard and the exposition share
     # that instance so every sink reports the same numbers.
@@ -786,6 +803,7 @@ async def _async_main(
         connection_guard=connection_guard,
         udp=udp,
         tcp=tcp,
+        stun=stun,
     )
     if not servers:
         # Nothing bound on any enabled transport: fail exactly as the

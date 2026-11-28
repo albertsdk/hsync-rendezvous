@@ -43,6 +43,7 @@ from hsync_rendezvous.quic import (
     protocol_factory,
     serve_quic_port,
 )
+from hsync_rendezvous.stun import StunResponder
 from hsync_rendezvous.tcp import (
     RendezvousTcpProtocol,
     serve_tcp_port,
@@ -118,6 +119,7 @@ async def start_servers(
     identity: NodeIdentity | None = None,
     idle_timeout: float = RDV_IDLE_TIMEOUT,
     connection_guard: ConnectionGuard | None = None,
+    stun: bool = True,
 ) -> tuple[list[Any], list[int], NodeIdentity, list[tuple[int, BaseException]]]:
     """Bind one QUIC/UDP listener per port, all sharing ONE process-wide
     ``handler``, TLS identity and ``connection_guard``.
@@ -128,16 +130,22 @@ async def start_servers(
     in use, permission) is skipped and reported in ``failures`` so the node
     still starts on the ports that are free (e.g. 443 when 53 is taken by a
     local resolver). Raises the first ``OSError`` if **no** port could be bound.
+
+    ``stun`` enables the shared STUN responder (one per process, so the per-source
+    budget spans every bound port the way a peer sees it).
     """
     if not ports:
         raise ValueError("start_servers requires at least one port")
     identity = identity or make_identity(host)
     config = build_quic_configuration(identity, idle_timeout=idle_timeout)
     factory = protocol_factory(handler, connection_guard)
+    responder = StunResponder() if stun else None
 
     servers, bound_ports, failures, first_error = await _bind_each_port(
         ports,
-        lambda port: serve_quic_port(port, host=host, config=config, retry=retry, factory=factory),
+        lambda port: serve_quic_port(
+            port, host=host, config=config, retry=retry, factory=factory, stun=responder
+        ),
     )
     if not servers and first_error is not None:
         raise first_error
@@ -153,6 +161,7 @@ async def start_server(
     identity: NodeIdentity | None = None,
     idle_timeout: float = RDV_IDLE_TIMEOUT,
     connection_guard: ConnectionGuard | None = None,
+    stun: bool = True,
 ) -> tuple[Any, int, NodeIdentity]:
     """Start a single QUIC/UDP listener and return ``(server, bound_port, identity)``.
 
@@ -170,6 +179,7 @@ async def start_server(
         identity=identity,
         idle_timeout=idle_timeout,
         connection_guard=connection_guard,
+        stun=stun,
     )
     return servers[0], bound_ports[0], identity
 

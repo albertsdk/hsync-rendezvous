@@ -56,7 +56,8 @@ UDP :443 + TCP :443
 | `python/src/hsync_rendezvous/guard.py` | `ConnectionGuard`: per-IP handshake budget + per-IP and process-wide open-connection caps (sized by `ResourceLimits`), charged before any handshake work and released on teardown; feeds the connection metrics (total + per transport) and reaps quiet IPs | `ConnectionGuard.admit`/`release`/`exempt`/`release_metrics`/`transport_count`/`evict_stale` |
 | `python/src/hsync_rendezvous/tls.py` | Server-side TLS 1.3 context from the node identity, ALPN `hsync-rdv/1`; the combined PEM is loaded through an anonymous memfd on Linux (unlinked `0600` temp file elsewhere) so the key never touches a filesystem | `build_tls_context` |
 | `python/src/hsync_rendezvous/session.py` | Transport-agnostic `rdv/1` request loop shared by both transports: bounded NDJSON frame IO, one `handler.handle` per frame, reply write, and the relay hand-off (buffered prefix included) | `serve_rdv_session` |
-| `python/src/hsync_rendezvous/quic.py` | QUIC adapter: RETRY, bounded receive windows (≤32 KiB/stream, ≤1 MiB/connection), per-connection peer tracking, session/relay stream caps, one `rdv/1` session per bidi stream | `build_quic_configuration`, `RendezvousQuicProtocol`, `protocol_factory`, `serve_quic_port` |
+| `python/src/hsync_rendezvous/quic.py` | QUIC adapter: RETRY, bounded receive windows (≤32 KiB/stream, ≤1 MiB/connection), per-connection peer tracking, session/relay stream caps, one `rdv/1` session per bidi stream; the listener (`RendezvousQuicServer`) also runs the STUN demux ahead of aioquic's connection-id routing | `build_quic_configuration`, `RendezvousQuicProtocol`, `RendezvousQuicServer`, `protocol_factory`, `serve_quic_port` |
+| `python/src/hsync_rendezvous/stun.py` | STUN (RFC 5389) responder for the QUIC/UDP socket: strict binding-request recognition, fixed-size `XOR-MAPPED-ADDRESS` answer (IPv4/IPv6, IPv4-mapped sources), per-source token bucket (`limits.STUN_*`) and no request state; non-STUN datagrams are handed to aioquic untouched. Disabled by `--no-stun` (`HSYNC_RENDEZVOUS_STUN`) | `is_binding_request`, `build_binding_response`, `StunResponder.handle`, `STUN_HEADER_BYTES` |
 | `python/src/hsync_rendezvous/tcp.py` | TLS/TCP adapter: admission **before** the handshake and before any byte is read (`loop.start_tls`), ALPN enforcement, idle reaping, one connection = one session | `RendezvousTcpProtocol`, `tcp_protocol_factory`, `bind_tcp_socket`, `serve_tcp_port` |
 | `python/src/hsync_rendezvous/limits.py` | Local transport bounds (frame, stream/connection windows, per-connection sessions/relay streams, per-IP admission, TLS handshake, listen backlog) shared by both transports | `MAX_FRAME_BYTES`, `MAX_STREAM_DATA_BYTES`, `MAX_DATA_BYTES`, `MAX_SESSIONS_PER_CONNECTION`, `MAX_RELAY_STREAMS_PER_CONNECTION`, `HANDSHAKE_*`, `CONNECTION_ACTIVE_MAX_PER_IP`, `TCP_HANDSHAKE_TIMEOUT`, `TCP_LISTEN_BACKLOG` |
 | `python/src/hsync_rendezvous/upnp.py` | Facade over the SSRF-hardened `hsync_common.upnp` SSOT (shared with `hsync-client`): adds the async `UpnpManager`; stateless when no IGD. Opt-in (`--upnp`), one manager per bound port so every `--ports` door is also mapped; the mapping carries a finite lease (2x the refresh window) and is removed on graceful shutdown | `UpnpManager.run`, `UpnpManager.close`, `add_port_mapping`, `discover_igd` |
@@ -76,6 +77,11 @@ UDP :443 + TCP :443
 
 ## Request flow (per datagram/stream frame)
 
+0. On the **QUIC/UDP** listener a datagram is first offered to the STUN responder
+   (`python/src/hsync_rendezvous/stun.py::StunResponder.handle`): a binding
+   request is answered with the sender's own endpoint and consumed there, without
+   touching aioquic; every other datagram falls through to aioquic's
+   connection-id demultiplexing and to the steps below.
 1. `session.py` (`serve_rdv_session`) reads one newline-terminated frame (≤ 8 KiB, checked on the frame
    length itself so an oversized frame always closes the stream); a frame longer
    than 8 KiB closes the session silently (no-log).

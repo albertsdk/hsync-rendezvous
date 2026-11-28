@@ -59,6 +59,20 @@ TCP_HANDSHAKE_TIMEOUT = 10.0
 # Listen backlog of the TLS/TCP listener (the asyncio default, made explicit).
 TCP_LISTEN_BACKLOG = 100
 
+# STUN (RFC 5389) shares the QUIC/UDP socket: every direct-data-plane peer sends
+# a binding request per punch attempt and per NAT keepalive, and each one is
+# answered with a fixed 32-byte (IPv4) / 44-byte (IPv6) reply. The answer is
+# unauthenticated (it only reveals the sender's own endpoint), so the node bounds
+# the per-source budget — that is the amplification ceiling — and the number of
+# tracked sources (the limiter's own memory under source churn).
+STUN_RATE_PER_SECOND = 5
+STUN_BURST_PER_IP = 20
+STUN_MAX_TRACKED_IPS = 16384
+# A binding request carries at most a few small attributes (none of which the
+# node reads); anything larger is junk, rejected before it costs more than a
+# length check.
+STUN_MAX_REQUEST_BYTES = 64
+
 __all__ = [
     "CONNECTION_ACTIVE_MAX_PER_IP",
     "HANDSHAKE_BURST_PER_IP",
@@ -68,6 +82,10 @@ __all__ = [
     "MAX_RELAY_STREAMS_PER_CONNECTION",
     "MAX_SESSIONS_PER_CONNECTION",
     "MAX_STREAM_DATA_BYTES",
+    "STUN_BURST_PER_IP",
+    "STUN_MAX_REQUEST_BYTES",
+    "STUN_MAX_TRACKED_IPS",
+    "STUN_RATE_PER_SECOND",
     "TCP_HANDSHAKE_TIMEOUT",
     "TCP_LISTEN_BACKLOG",
 ]

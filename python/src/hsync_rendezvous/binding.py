@@ -112,6 +112,7 @@ async def bind_transport(
     connection_guard: ConnectionGuard | None,
     what: str,
     bind_advice: str,
+    stun: bool = True,
 ) -> tuple[list[Any], list[int], NodeIdentity | None, BindError | None]:
     """Bind one transport's listeners, best-effort (shared UDP/TCP startup shape).
 
@@ -119,7 +120,8 @@ async def bind_transport(
     transport resolved and a :class:`BindError` only when the transport as a
     whole failed to bind; per-port failures are warned about (never fatal). The
     caller extends its own server/port lists and keeps the first failure for the
-    exit path.
+    exit path. ``stun`` only applies to the UDP transport, whose listener answers
+    binding requests on the same socket.
     """
     try:
         if proto == "udp":
@@ -130,6 +132,7 @@ async def bind_transport(
                 retry=True,
                 identity=identity,
                 connection_guard=connection_guard,
+                stun=stun,
             )
         else:
             new_servers, new_ports, resolved_identity, failures = await start_tcp_servers(
