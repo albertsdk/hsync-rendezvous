@@ -11,7 +11,16 @@ surface:
 
 - the CLI (`run`, `--version`, `--private`, fail-fast exit codes — 2 config
   error, 3 listener bind failure);
-- the `rdv/1` wire protocol over QUIC/UDP and TLS/TCP (`hsync-rdv/1` ALPN, NDJSON frames).
+- the `rdv/1` wire protocol over QUIC/UDP and TLS/TCP (`hsync-rdv/1` ALPN, NDJSON frames);
+- the STUN endpoint-discovery responder on the QUIC/UDP socket (RFC 5389 binding
+  request/response, `--no-stun`), which peers use before they own a connection
+  (`tests/test_bb_rendezvous_stun.py`).
+- the operator-facing configuration surface as a *running node* exposes it: the
+  group-key sources (`--keys-fd`/`--keys-file`, refusals and the permission
+  warning), the metrics endpoint (bearer token from a descriptor or a file, the
+  loopback-only bind), the `--stats-file` publication, the certificate SAN
+  (`--public-host`), and the relay quotas (per-session byte cap, bandwidth
+  shaping, banner advertisement, out-of-range refusals).
 
 They never import `hsync_rendezvous` or touch internal state. If the whole
 implementation were rewritten while keeping the same CLI + wire contract, the

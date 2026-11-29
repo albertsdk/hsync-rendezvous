@@ -372,6 +372,7 @@ def start_rendezvous(
     private: bool = False,
     ephemeral: bool = True,
     env_extra: Mapping[str, str] | None = None,
+    metrics_token_via_fd: str | None = None,
 ) -> RendezvousProc:
     """Start a rendezvous subprocess; ``keys`` are provisioned via ``--keys-fd``.
 
@@ -383,6 +384,9 @@ def start_rendezvous(
     ``ephemeral`` (default) appends ``--ephemeral`` so black-box tests never write
     to the operator's/CI's XDG state dir; pass ``ephemeral=False`` (with an
     explicit ``--identity``/``HSYNC_RENDEZVOUS_IDENTITY``) to test persistence.
+    ``metrics_token_via_fd`` provisions the metrics bearer token through a pipe
+    (``--metrics-token-fd``), the POSIX form that keeps the secret off argv and
+    out of the filesystem.
     """
     # A test that runs two nodes in one ``tmp_path`` must keep their readiness
     # files and logs apart: ``instance`` gives each node its own subdirectory
@@ -422,6 +426,7 @@ def start_rendezvous(
         env["HSYNC_RENDEZVOUS_READY_FILE"] = str(ready_file)
 
     pass_fds: tuple[int, ...] = ()
+    opened_fds: list[int] = []
     if keys:
         read_fd, write_fd = os.pipe()
         payload = b"".join(f"{b}={k}\n".encode() for b, k in keys.items())
@@ -429,6 +434,14 @@ def start_rendezvous(
         os.close(write_fd)
         cmd += ["--keys-fd", str(read_fd)]
         pass_fds = (read_fd,)
+        opened_fds.append(read_fd)
+    if metrics_token_via_fd is not None:
+        read_fd, write_fd = os.pipe()
+        os.write(write_fd, f"{metrics_token_via_fd}\n".encode())
+        os.close(write_fd)
+        cmd += ["--metrics-token-fd", str(read_fd)]
+        pass_fds = (*pass_fds, read_fd)
+        opened_fds.append(read_fd)
 
     stdout_f = (workdir / "stdout.log").open("wb")
     stderr_f = (workdir / "stderr.log").open("wb")
@@ -442,8 +455,8 @@ def start_rendezvous(
     )
     stdout_f.close()
     stderr_f.close()
-    if keys:
-        os.close(read_fd)
+    for fd in opened_fds:
+        os.close(fd)
 
     handle = RendezvousProc(proc, port, ready_file, workdir, ports=resolved_ports)
     if ready:

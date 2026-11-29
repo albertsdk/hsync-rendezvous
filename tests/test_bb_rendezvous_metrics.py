@@ -17,6 +17,7 @@ import pytest
 from harness import (
     RdvClient,
     exhaust_query_budget,
+    free_duplex_port,
     free_tcp_port,
     random_cid,
     register_frame,
@@ -239,3 +240,52 @@ async def test_refusals_limit_hits_and_silent_drops_are_reported_by_reason(
         == 0
     )
     assert cid not in body and bucket not in body
+
+
+def test_the_token_can_be_provisioned_through_a_descriptor(rendezvous_factory) -> None:
+    # Given: a node whose metrics token arrives on a pipe
+    metrics_port = free_tcp_port()
+    handle = rendezvous_factory(
+        metrics_token_via_fd=TOKEN,
+        env_extra={"HSYNC_RENDEZVOUS_METRICS_PORT": str(metrics_port)},
+    )
+
+    # When: the endpoint is scraped with and without that token
+    anonymous_status, _ = _scrape(metrics_port, None)
+    authed_status, body = _scrape(metrics_port, TOKEN)
+
+    # Then: the descriptor-provisioned secret is enforced like the file form
+    assert anonymous_status == 401
+    assert authed_status == 200
+    assert "# TYPE hsync_rendezvous_peers_current gauge" in body
+
+    # And: it never reaches the command line, where any local user can read it
+    cmdline = Path(f"/proc/{handle.proc.pid}/cmdline")
+    if cmdline.exists():
+        assert TOKEN.encode() not in cmdline.read_bytes()
+
+
+def test_a_non_loopback_metrics_host_fails_fast(tmp_path: Path) -> None:
+    # Given: a token and a metrics port, but a public bind address
+    token_file = tmp_path / "metrics-token"
+    token_file.write_text(TOKEN + "\n", encoding="utf-8")
+
+    # When: the operator asks the plain-HTTP endpoint to serve on every interface
+    result = run_cli(
+        [
+            "run",
+            "--ephemeral",
+            "--listen-port",
+            str(free_duplex_port()),
+            "--metrics-port",
+            str(free_tcp_port()),
+            "--metrics-token-file",
+            str(token_file),
+            "--metrics-host",
+            "0.0.0.0",
+        ]
+    )
+
+    # Then: the node refuses to start instead of publishing metrics in clear
+    assert result.returncode == 2
+    assert "not a loopback address" in result.stderr

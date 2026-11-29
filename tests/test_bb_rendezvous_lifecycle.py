@@ -440,3 +440,43 @@ async def test_sd_notify_reports_ready_watchdog_and_stopping(rendezvous_factory,
         assert "STOPPING=1" in _collect_notifications(notify, {"STOPPING=1"}, timeout=5.0)
     finally:
         notify.close()
+
+
+def test_relay_quota_flags_are_reported_in_the_banner(rendezvous_factory) -> None:
+    # Given: a node started with explicit relay quotas
+    handle = rendezvous_factory(
+        args=(
+            "--relay-bandwidth",
+            "256",
+            "--relay-session-bytes",
+            "4096",
+            "--relay-idle-timeout",
+            "45",
+        )
+    )
+
+    # When: the startup banner is read
+    banner = handle.stdout_text()
+
+    # Then: every configured quota is advertised (the operator's only receipt)
+    assert "256 KiB/s" in banner
+    assert "4096 bytes/session" in banner
+    assert "idle 45s" in banner
+
+
+def test_out_of_range_relay_idle_timeout_fails_fast() -> None:
+    # When: the idle timeout is below the documented minimum
+    result = run_cli(
+        [
+            "run",
+            "--ephemeral",
+            "--listen-port",
+            str(free_duplex_port()),
+            "--relay-idle-timeout",
+            "10",
+        ]
+    )
+
+    # Then: the node refuses to start instead of silently clamping
+    assert result.returncode == 2
+    assert "--relay-idle-timeout" in result.stderr

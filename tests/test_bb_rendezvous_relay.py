@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 
 import pytest
 from harness import RdvClient, RdvTcpClient, random_cid, register_frame
@@ -108,6 +109,50 @@ async def test_a_node_with_the_relay_disabled_refuses_the_session(
     # Then: the uniform refusal names the missing capability
     assert reply["type"] == "relay_error"
     assert reply["error"] == "relay_unavailable"
+
+
+@pytest.mark.asyncio
+async def test_the_session_byte_cap_closes_the_session(rendezvous_factory, bucket, rng) -> None:
+    # Given: a node whose relay closes a session after 4 KiB
+    handle = rendezvous_factory(args=("--relay-session-bytes", "4096"))
+    listener_cid = random_cid(rng)
+    requester_cid = random_cid(rng)
+    async with RdvClient(handle.port) as listener:
+        await listener.exchange(register_frame(listener_cid, bucket))
+        control_reader, control_writer = await listener.open_stream()
+        _write(control_writer, _listen(listener_cid, bucket))
+        await control_writer.drain()
+        assert (await _read_json(control_reader))["type"] == "relay_listening"
+
+        async with RdvClient(handle.port) as requester:
+            data_reader, data_writer = await requester.open_stream()
+            _write(data_writer, _connect(requester_cid, listener_cid, bucket))
+            await data_writer.drain()
+            relay_id = (await _read_json(control_reader))["relay_id"]
+            assert (await _read_json(data_reader))["type"] == "relay_ok"
+
+            acceptor_reader, acceptor_writer = await listener.open_stream()
+            _write(acceptor_writer, _attach(listener_cid, bucket, relay_id))
+            await acceptor_writer.drain()
+
+            # When: far more than the cap is pushed through one direction
+            payload = b"x" * 8192
+            received = 0
+            try:
+                for _ in range(8):
+                    data_writer.write(payload)
+                    await asyncio.wait_for(data_writer.drain(), timeout=5.0)
+                while True:
+                    chunk = await asyncio.wait_for(acceptor_reader.read(8192), timeout=5.0)
+                    if not chunk:
+                        break
+                    received += len(chunk)
+            except (TimeoutError, ConnectionError):
+                pass
+
+            # Then: the session is cut at the cap instead of forwarding 64 KiB
+            assert received < 8 * len(payload)
+            assert received <= 4096 + 8192
 
 
 @pytest.mark.asyncio
@@ -265,3 +310,45 @@ async def test_a_relay_bridges_the_two_transports(rendezvous_factory, bucket, rn
             acceptor_writer.close()
     finally:
         control_writer.close()
+
+
+@pytest.mark.asyncio
+async def test_the_bandwidth_cap_throttles_without_dropping(
+    rendezvous_factory, bucket, rng
+) -> None:
+    # Given: a node whose aggregate relay throughput is capped at 4 KiB/s
+    handle = rendezvous_factory(args=("--relay-bandwidth", "4"))
+    listener_cid = random_cid(rng)
+    requester_cid = random_cid(rng)
+    async with RdvClient(handle.port) as listener:
+        await listener.exchange(register_frame(listener_cid, bucket))
+        control_reader, control_writer = await listener.open_stream()
+        _write(control_writer, _listen(listener_cid, bucket))
+        await control_writer.drain()
+        assert (await _read_json(control_reader))["type"] == "relay_listening"
+
+        async with RdvClient(handle.port) as requester:
+            data_reader, data_writer = await requester.open_stream()
+            _write(data_writer, _connect(requester_cid, listener_cid, bucket))
+            await data_writer.drain()
+            relay_id = (await _read_json(control_reader))["relay_id"]
+            assert (await _read_json(data_reader))["type"] == "relay_ok"
+
+            acceptor_reader, acceptor_writer = await listener.open_stream()
+            _write(acceptor_writer, _attach(listener_cid, bucket, relay_id))
+            await acceptor_writer.drain()
+
+            # When: 16 KiB (the burst plus 3 s of budget) is pushed one way
+            payload = b"y" * 4096
+            started = time.monotonic()
+            for _ in range(4):
+                data_writer.write(payload)
+                await asyncio.wait_for(data_writer.drain(), timeout=5.0)
+            received = await asyncio.wait_for(
+                acceptor_reader.readexactly(len(payload) * 4), timeout=25.0
+            )
+            elapsed = time.monotonic() - started
+
+    # Then: backpressure slows the flow and every byte still arrives
+    assert received == payload * 4
+    assert elapsed >= 2.0, f"cap not enforced: {elapsed:.2f}s for 16 KiB at 4 KiB/s"
