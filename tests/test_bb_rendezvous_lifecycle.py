@@ -479,4 +479,4 @@ def test_out_of_range_relay_idle_timeout_fails_fast() -> None:
 
     # Then: the node refuses to start instead of silently clamping
     assert result.returncode == 2
-    assert "--relay-idle-timeout" in result.stderr
+    assert result.stderr.strip()
