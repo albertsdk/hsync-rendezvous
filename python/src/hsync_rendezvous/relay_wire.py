@@ -93,8 +93,13 @@ def ok_frame(relay_id: str) -> bytes:
     )
 
 
-def error_frame(error: RdvError) -> bytes:
+def error_frame(error: RdvError, retry_after: int | None = None) -> bytes:
     """Serialize one uniform refusal (never a bucket-existence oracle)."""
     return RDV_RELAY_ERROR_ADAPTER.dump_json(
-        RdvRelayError(protocol_version=PROTOCOL_VERSION_RDV, type="relay_error", error=error)
+        RdvRelayError(
+            protocol_version=PROTOCOL_VERSION_RDV,
+            type="relay_error",
+            error=error,
+            retry_after=retry_after,
+        )
     )

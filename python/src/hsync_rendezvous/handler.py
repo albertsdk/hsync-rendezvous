@@ -25,9 +25,7 @@ from hsync_rendezvous.diagnostics import debug_enabled, debug_event, debug_log
 from hsync_rendezvous.protocol import (
     BUCKET_TOKEN_LEN,
     MAX_RESPONSE_BYTES,
-    PROTOCOL_VERSION_RDV,
     RDV_FRAME_ADAPTER,
-    RDV_RELAY_ERROR_ADAPTER,
     BucketProto,
     RdvError,
     RdvFrame,
@@ -37,12 +35,12 @@ from hsync_rendezvous.protocol import (
     RdvRegister,
     RdvRelayAttach,
     RdvRelayConnect,
-    RdvRelayError,
     RdvRelayListen,
     RdvRelayPing,
 )
 from hsync_rendezvous.ratelimit import TokenBucketLimiter
 from hsync_rendezvous.relay import RelayHandoff, RelayQuotas, RelayRegistry
+from hsync_rendezvous.relay_wire import error_frame
 from hsync_rendezvous.resources import ResourceLimits
 from hsync_rendezvous.routing import DEFAULT_TTL, PeerRecord, RoutingTable
 from hsync_rendezvous.stats import DropReason, LimitName, NodeStats
@@ -439,14 +437,7 @@ class RendezvousHandler:
     def _relay_refusal(self, error: RdvError, retry_after: int | None) -> bytes:
         """Serialize one uniform ``relay_error`` refusal (no bucket oracle)."""
         self.stats.refusal(error)
-        return RDV_RELAY_ERROR_ADAPTER.dump_json(
-            RdvRelayError(
-                protocol_version=PROTOCOL_VERSION_RDV,
-                type="relay_error",
-                error=error,
-                retry_after=retry_after,
-            )
-        )
+        return error_frame(error, retry_after=retry_after)
 
     def prune(self, now: float | None = None, *, max_remove: int | None = None) -> int:
         """Drop expired records (TTL sweep); returns number removed."""
@@ -496,14 +487,12 @@ class RendezvousHandler:
             # A foreign source must not overwrite a live registration it does
             # not own (the source-IP ownership rule, like leave): the frame is
             # dropped silently and the existing record survives.
-            self.note_drop("foreign_source")
-            if debug_enabled():
-                debug_event(
-                    "register dropped foreign-source",
-                    cid=model.cid,
-                    bucket=model.bucket,
-                    peer=f"{peer_ip}:{peer_port}",
-                )
+            self._drop_foreign_source(
+                "register dropped foreign-source",
+                cid=model.cid,
+                bucket=model.bucket,
+                peer=f"{peer_ip}:{peer_port}",
+            )
             return None
 
         record = PeerRecord.from_register(model, peer_ip=peer_ip)
@@ -577,14 +566,12 @@ class RendezvousHandler:
             # A foreign source must not renew someone else's record either;
             # otherwise an attacker's overwrite (or a stale entry) would be kept
             # alive by the victim's own refresh loop.
-            self.note_drop("foreign_source")
-            if debug_enabled():
-                debug_event(
-                    "refresh dropped foreign-source",
-                    cid=model.cid,
-                    bucket=model.bucket,
-                    peer=f"{peer_ip}:{peer_port}",
-                )
+            self._drop_foreign_source(
+                "refresh dropped foreign-source",
+                cid=model.cid,
+                bucket=model.bucket,
+                peer=f"{peer_ip}:{peer_port}",
+            )
             return None
         record.touch(self.ttl)
         if model.connected is not None and model.connected != record.connected:
@@ -603,6 +590,12 @@ class RendezvousHandler:
                 connected=record.connected,
             )
         return self._ack(peer_ip, peer_port, proto=proto)
+
+    def _drop_foreign_source(self, event: str, *, cid: str, bucket: str, peer: str) -> None:
+        """Count a foreign-source drop and emit the opt-in debug event."""
+        self.note_drop("foreign_source")
+        if debug_enabled():
+            debug_event(event, cid=cid, bucket=bucket, peer=peer)
 
     def _may_replace(self, cid: str, bucket: str, group: str | None, peer_ip: str) -> bool:
         """Whether ``peer_ip`` may create/replace the ``(cid, bucket, group)`` record.
@@ -656,14 +649,12 @@ class RendezvousHandler:
         ):
             source_ip = None
         else:
-            self.note_drop("foreign_source")
-            if debug_enabled():
-                debug_event(
-                    "leave ignored foreign-source",
-                    cid=model.cid,
-                    bucket=model.bucket,
-                    peer=peer_ip,
-                )
+            self._drop_foreign_source(
+                "leave ignored foreign-source",
+                cid=model.cid,
+                bucket=model.bucket,
+                peer=peer_ip,
+            )
             return
         self.routing.remove(model.cid, model.bucket, source_ip=source_ip)
         self.stats.peers_changed(self.routing.count())

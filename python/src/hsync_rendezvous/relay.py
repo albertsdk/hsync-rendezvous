@@ -95,6 +95,19 @@ RELAY_ID_BYTES = 16
 _CONTROL_FRAME_BYTES = 1024
 
 
+async def _write_line(writer: Any, payload: bytes) -> None:
+    """Write one relay control line and flush it."""
+    writer.write(payload)
+    await writer.drain()
+
+
+def _close_session(session: _Pending) -> None:
+    """Close a pending session's dialer, and its acceptor when one attached."""
+    _close(session.dialer_writer)
+    if session.acceptor is not None:
+        _close(session.acceptor[1])
+
+
 class RelayRegistry:
     """Listener registry, session pairing and byte pump (RAM only)."""
 
@@ -203,8 +216,7 @@ class RelayRegistry:
         self._listeners[key] = listener
         debug_event("relay listener open", cid=model.cid, bucket=model.bucket)
         try:
-            writer.write(_line(_listening(ttl=self._ttl)))
-            await writer.drain()
+            await _write_line(writer, _line(_listening(ttl=self._ttl)))
             pending = bytearray()
             while True:
                 try:
@@ -268,21 +280,20 @@ class RelayRegistry:
         listener.sessions += 1
         try:
             try:
-                listener.writer.write(
+                await _write_line(
+                    listener.writer,
                     _line(
                         _incoming(
                             relay_id=relay_id,
                             cid=model.cid,
                             expires_in=max(1, int(self._attach_timeout)),
                         )
-                    )
+                    ),
                 )
-                await listener.writer.drain()
             except (ConnectionError, TimeoutError, OSError):
                 await self._deny(writer, "relay_unavailable")
                 return
-            writer.write(_line(_ok(relay_id)))
-            await writer.drain()
+            await _write_line(writer, _line(_ok(relay_id)))
             try:
                 await asyncio.wait_for(session.attached.wait(), self._attach_timeout)
             except TimeoutError:
@@ -296,9 +307,7 @@ class RelayRegistry:
             session.done.set()
             listener.sessions = max(0, listener.sessions - 1)
             self._release(session)
-            _close(writer)
-            if session.acceptor is not None:
-                _close(session.acceptor[1])
+            _close_session(session)
 
     # -- listener side of one session -----------------------------------------
 
@@ -395,9 +404,7 @@ class RelayRegistry:
                     max(0.0, session.last_activity + self._idle_timeout - time.monotonic())
                 )
                 if time.monotonic() - session.last_activity >= self._idle_timeout:
-                    _close(session.dialer_writer)
-                    if session.acceptor is not None:
-                        _close(session.acceptor[1])
+                    _close_session(session)
                     return
         except asyncio.CancelledError:
             return
@@ -476,9 +483,7 @@ class RelayRegistry:
         """Drop every listener and pending session (shutdown path)."""
         for session in list(self._pending.values()):
             session.done.set()
-            _close(session.dialer_writer)
-            if session.acceptor is not None:
-                _close(session.acceptor[1])
+            _close_session(session)
         self._pending.clear()
         for listener in list(self._listeners.values()):
             _close(listener.writer)

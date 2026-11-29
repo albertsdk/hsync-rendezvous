@@ -33,7 +33,7 @@ from hsync_common.protocol.rest import REST_METRICS_PATH
 from hsync_common.state_paths import state_path
 from pydantic import SecretStr
 
-from hsync_rendezvous import __version__
+from hsync_rendezvous import VERSION_BANNER, __version__
 from hsync_rendezvous.binding import (
     BindError,
     ReadyFileError,
@@ -196,7 +196,7 @@ def main(
 ) -> None:
     """HSYNC P2P rendezvous node: no-log, in-memory, zero-knowledge (rdv/1)."""
     if version:
-        typer.echo(f"hsync-rendezvous {__version__} (rdv/1, Python v1)")
+        typer.echo(VERSION_BANNER)
         raise typer.Exit
 
 
@@ -810,7 +810,8 @@ async def _async_main(
         # single-transport node did (exit 3), naming the transport that failed.
         raise bind_errors[0]
     assert resolved_identity is not None  # a bound listener always resolved one
-    bound_display = ",".join(str(p) for p in dict.fromkeys(bound_ports))
+    unique_ports = list(dict.fromkeys(bound_ports))
+    bound_display = ",".join(str(p) for p in unique_ports)
     typer.echo(
         f"  running   : {host}:{bound_display} — cert fingerprint {resolved_identity.fingerprint}"
     )
@@ -863,7 +864,7 @@ async def _async_main(
             mapping_protocols = tuple(
                 name for name, enabled in (("UDP", udp), ("TCP", tcp)) if enabled
             )
-            for port in dict.fromkeys(bound_ports):
+            for port in unique_ports:
                 manager = UpnpManager(port, protocols=mapping_protocols)
                 upnp_managers.append(manager)
                 tasks.append(asyncio.create_task(manager.run()))

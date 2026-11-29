@@ -84,7 +84,7 @@ def ack_bytes(
     by ``test_ack_bytes_match_the_pydantic_serializer``.
     """
     return (
-        b'{"protocol_version":"rdv/1","type":"ack","observed_endpoint":'
+        b'{"protocol_version":"' + _PROTOCOL_VERSION_BYTES + b'","type":"ack","observed_endpoint":'
         b'{"proto":"'
         + proto.encode("ascii")
         + b'","ip":"'

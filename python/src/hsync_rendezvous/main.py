@@ -19,9 +19,9 @@ def main() -> None:
     # argument combination keep their Typer semantics (no token after the flag is
     # inspected), so this can only replace a path Typer resolves identically.
     if sys.argv[1:2] == ["--version"]:
-        from hsync_rendezvous import __version__
+        from hsync_rendezvous import VERSION_BANNER
 
-        print(f"hsync-rendezvous {__version__} (rdv/1, Python v1)")
+        print(VERSION_BANNER)
         return
 
     from hsync_rendezvous.cli import app
