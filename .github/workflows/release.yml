@@ -41,14 +41,14 @@ jobs:
         with: { path: hsync-rendezvous }
       # Path dependency: the Python implementation declares hsync-common as
       # {path = "../../hsync-common"}, so the sibling must be checked out next to
-      # this repo; it is checked out with a PAT (this repo's GITHUB_TOKEN is
-      # scoped to this repository, not to its sibling).
+      # this repo. It is public, so the job's own GITHUB_TOKEN reads it; the
+      # checkout does not persist credentials for later Git commands.
       - uses: actions/checkout@v7.0.1
         with:
           repository: albertsdk/hsync-common
           ref: main
           path: hsync-common
-          token: ${{ secrets.HSYNC_COMMON_PAT }}
+          persist-credentials: false
       - uses: actions/setup-python@v7.1.0
         with: { python-version: "3.14.9" }
       # Gate the markdown docs on valid relative links, including the cross-repo
@@ -102,7 +102,7 @@ jobs:
           repository: albertsdk/hsync-common
           ref: main
           path: hsync-common
-          token: ${{ secrets.HSYNC_COMMON_PAT }}
+          persist-credentials: false
       - uses: actions/setup-python@v7.1.0
         with: { python-version: "3.14.9" }
       - run: pipx install poetry==2.4.1
@@ -177,7 +177,7 @@ jobs:
           repository: albertsdk/hsync-common
           ref: main
           path: hsync-common
-          token: ${{ secrets.HSYNC_COMMON_PAT }}
+          persist-credentials: false
       # The package version is the resolved version (tag for a push, or the
       # pyproject base + optional suffix for a manual dispatch). It is exported
       # to compile.sh via HSYNC_VERSION so the .deb carries the same version as
@@ -245,7 +245,7 @@ jobs:
           repository: albertsdk/hsync-common
           ref: main
           path: hsync-common
-          token: ${{ secrets.HSYNC_COMMON_PAT }}
+          persist-credentials: false
       - uses: docker/setup-qemu-action@v4.4.0
       - uses: docker/setup-buildx-action@v4.4.1
       - uses: docker/login-action@v4.8.0

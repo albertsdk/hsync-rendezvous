@@ -34,15 +34,15 @@ jobs:
           path: hsync-rendezvous
 
       # Path dependency: ../hsync-common must sit next to this repo.
-      # hsync-common is a private repo, so the default GITHUB_TOKEN cannot read
-      # it; authenticate with a PAT stored in the HSYNC_COMMON_PAT secret.
+      # hsync-common is public, so the job's own GITHUB_TOKEN reads it; the
+      # checkout does not persist credentials for later Git commands.
       - name: Checkout hsync-common
         uses: actions/checkout@v7.0.1
         with:
           repository: albertsdk/hsync-common
           ref: main
           path: hsync-common
-          token: ${{ secrets.HSYNC_COMMON_PAT }}
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v7.1.0
