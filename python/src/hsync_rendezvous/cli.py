@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import os
+import re
 import select
 import signal
 import stat
@@ -115,6 +116,10 @@ _DEFAULT_DEBUG_ENV = "HSYNC_RENDEZVOUS_DEBUG"
 _DEFAULT_READY_FILE_ENV = "HSYNC_RENDEZVOUS_READY_FILE"
 # Node-wide private mode: require a valid bucket_token on every frame.
 _DEFAULT_PRIVATE_ENV = "HSYNC_RENDEZVOUS_PRIVATE"
+# Per-bucket protection: the env form of --protected-bucket, comma- or
+# space-separated; empty means no protected buckets (open). Service wrappers set
+# it without touching ExecStart; a --protected-bucket on the command line wins.
+_DEFAULT_PROTECTED_BUCKETS_ENV = "HSYNC_RENDEZVOUS_PROTECTED_BUCKETS"
 # Per-transport listener switches (both on by default): the node serves the same
 # ``rdv/1`` sessions over QUIC/UDP and TLS/TCP on the same ports. Env forms let a
 # service manager or container pick one without a flag.
@@ -300,8 +305,10 @@ def run(
         help=(
             "Bucket that requires a valid bucket_token. Repeat this flag once "
             "per bucket (e.g. '--protected-bucket shared --protected-bucket "
-            "home'); each declared bucket needs its key via --keys-fd/--keys-file "
-            "or the node refuses to start (exit 2)."
+            "home'), or list them comma/space-separated in "
+            "HSYNC_RENDEZVOUS_PROTECTED_BUCKETS; the flag wins over the variable. "
+            "Each protected bucket needs its key via --keys-fd/--keys-file or the "
+            "node refuses to start (exit 2)."
         ),
     ),
     keys_fd: int | None = typer.Option(
@@ -532,8 +539,9 @@ def run(
         if not 1 <= stats_interval <= 3600:
             raise RendezvousConfigError("--stats-interval must be between 1 and 3600")
         keys = _load_keys(keys_fd, keys_file)
+        protected_buckets = _resolve_protected_buckets(protected_bucket)
         handler = RendezvousHandler(
-            protected_buckets=protected_bucket,
+            protected_buckets=protected_buckets,
             private=private,
             group_keys=keys,
             ttl=float(ttl),
@@ -587,7 +595,7 @@ def run(
         f"  listener : {resolved_host}:{','.join(map(str, resolved_ports))} "
         f"({transport_label}, TLS 1.3){multi_hint}\n"
         f"{identity_line}\n"
-        f"  protected buckets: {', '.join(protected_bucket) or '(none)'}\n"
+        f"  protected buckets: {', '.join(protected_buckets) or '(none)'}\n"
         f"  mode      : {'private (every frame needs a bucket_token)' if private else 'open'}\n"
         f"  group keys loaded: {len(keys)}\n"
         f"  ttl       : {ttl}s\n"
@@ -1122,6 +1130,37 @@ def _parse_keys(raw: str) -> dict[str, SecretStr]:
             )
         keys[bucket] = SecretStr(key)
     return keys
+
+
+def _resolve_protected_buckets(cli_values: Sequence[str]) -> list[str]:
+    """Effective protected-bucket set: the ``--protected-bucket`` flags or the env.
+
+    The flags win when any is given; otherwise ``HSYNC_RENDEZVOUS_PROTECTED_BUCKETS``
+    supplies the set, split on commas and/or whitespace (so a systemd
+    ``Environment=`` line needs no quoting). Every name is validated with the same
+    SSOT as the keys file, order is preserved and duplicates are dropped; an empty
+    value means no protected buckets (open).
+    """
+    source = list(cli_values) if cli_values else []
+    if not source:
+        source = [
+            token
+            for token in re.split(r"[,\s]+", os.environ.get(_DEFAULT_PROTECTED_BUCKETS_ENV, ""))
+            if token
+        ]
+    protected: list[str] = []
+    for token in source:
+        bucket = token.strip()
+        if not bucket:
+            continue
+        if not is_valid_bucket_name(bucket):
+            raise RendezvousConfigError(
+                f"invalid protected bucket name {bucket!r} "
+                "(a canonical HSYNC bucket name is required)"
+            )
+        if bucket not in protected:
+            protected.append(bucket)
+    return protected
 
 
 def _read_fd(fd: int, *, source: str, what: str) -> str:

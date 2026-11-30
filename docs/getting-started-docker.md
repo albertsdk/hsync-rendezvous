@@ -25,6 +25,7 @@ HSYNC_RENDEZVOUS_IDENTITY=/var/lib/hsync-rendezvous/identity.pem
 # Private node / protected buckets (optional):
 #HSYNC_RENDEZVOUS_KEYS_PATH=/secure/path/group-keys
 #HSYNC_RENDEZVOUS_KEYS_FILE=/keys
+#HSYNC_RENDEZVOUS_PROTECTED_BUCKETS=shared,home
 #HSYNC_RENDEZVOUS_PRIVATE=1
 # The data relay is on by default; uncomment for a discovery-only node:
 #HSYNC_RENDEZVOUS_RELAY=0
@@ -33,6 +34,8 @@ HSYNC_RENDEZVOUS_IDENTITY=/var/lib/hsync-rendezvous/identity.pem
 The keys file carries one `bucket=<hex-key>` line per bucket — the format,
 rotation and the `--protected-bucket`/`--private` model are in the shared
 reference [usage.md → Group keys](usage.md#group-keys---keys-fd----keys-file).
+`HSYNC_RENDEZVOUS_PROTECTED_BUCKETS` lists the buckets to gate; every other bucket
+stays open.
 
 `HSYNC_RENDEZVOUS_PRIVATE=1` is the one-switch equivalent of declaring
 `--protected-bucket` for every bucket in the keys file (it additionally gates

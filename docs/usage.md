@@ -29,7 +29,7 @@ hsync-rendezvous --version
 | `--identity` | XDG state path | Path of the persistent TLS identity (key+cert). Created on first run and reused afterwards, so the certificate fingerprint is stable across restarts and can be pinned by clients. Default: `$HSYNC_RENDEZVOUS_IDENTITY`, else `$HSYNC_STATE_DIR/rendezvous/identity.pem`, else `$XDG_STATE_HOME/hsync/rendezvous/identity.pem` (`~/.local/state/…`). |
 | `--ephemeral` | *(disabled flag)* | Keep the TLS identity in memory and write no identity file (read-only filesystems, throwaway nodes); the fingerprint changes on every restart, so clients cannot pin it. Mutually exclusive with `--identity`. Environment variable form: `HSYNC_RENDEZVOUS_EPHEMERAL=1`. |
 | `--public-host` | *(none)* | Public hostname or IP to add to the certificate SAN (repeatable). |
-| `--protected-bucket` | *(none)* | Bucket that requires a valid `bucket_token`. Repeat the flag once per bucket (`--protected-bucket shared --protected-bucket home`). The group-keys file may carry more buckets than declared; each **declared** bucket must have its key provisioned or startup fails fast (exit code 2). Buckets not declared stay open unless `--private` gates them all. |
+| `--protected-bucket` | *(none)* | Bucket that requires a valid `bucket_token`. Repeat the flag once per bucket (`--protected-bucket shared --protected-bucket home`). The group-keys file may carry more buckets than declared; each **declared** bucket must have its key provisioned or startup fails fast (exit code 2). Buckets not declared stay open unless `--private` gates them all. Environment variable form: `HSYNC_RENDEZVOUS_PROTECTED_BUCKETS` takes the same buckets comma- or space-separated (`shared,home`); the flag wins over the variable. |
 | `--keys-fd` | *(none)* | File descriptor carrying the group keys (see below). Environment variable form: `HSYNC_RENDEZVOUS_KEYS_FD`. |
 | `--keys-file` | *(none)* | File carrying the group keys (same `bucket=<hex-key>` format); read once at startup and never written. Portable alternative to `--keys-fd` for service managers that cannot pass a descriptor (Windows/WinSW); the two are mutually exclusive. A missing/non-regular file or a symlink is a configuration error (exit code 2); on POSIX a group-writable or world-accessible file is reported on the always-on warning channel (0640 group-read is accepted only when the group is dedicated to the service). Environment variable form: `HSYNC_RENDEZVOUS_KEYS_FILE`. |
 | `--private` | *(disabled flag)* | Private node: every frame must carry a valid `bucket_token`, for **every** bucket (not only `--protected-bucket`). Starting it with no group key fails fast (exit code 2). Environment variable form: `HSYNC_RENDEZVOUS_PRIVATE=1`. |
@@ -103,6 +103,7 @@ Prints the version and the protocol, e.g.
 |---|---|
 | `HSYNC_RENDEZVOUS_KEYS_FD` | Same as `--keys-fd`; the env-var form is what service wrappers set. |
 | `HSYNC_RENDEZVOUS_KEYS_FILE` | Same as `--keys-file`; the portable source for service managers that cannot pass a descriptor (Windows/WinSW). |
+| `HSYNC_RENDEZVOUS_PROTECTED_BUCKETS` | Same as `--protected-bucket`; buckets comma- or space-separated (`shared,home`), empty = open. The `--protected-bucket` flag wins when both are given. |
 | `HSYNC_RENDEZVOUS_IDENTITY` | Same as `--identity`; overrides the default state path of the persistent TLS identity. |
 | `HSYNC_STATE_DIR` | Installation state directory; the default identity lives under its `rendezvous/` subdirectory. |
 | `HSYNC_RENDEZVOUS_EPHEMERAL` | Same as `--ephemeral`; set to `1` to keep the identity in memory (no identity file). |
@@ -168,6 +169,13 @@ The portable file form (same payload, used by the Windows service):
 ```bash
 hsync-rendezvous run --protected-bucket shared \
     --keys-file /etc/hsync-rendezvous/group-keys
+```
+
+In a service unit the list is supplied by the environment instead of the flag:
+
+```bash
+HSYNC_RENDEZVOUS_PROTECTED_BUCKETS=shared,home hsync-rendezvous run \
+    --keys-fd 5 5< /etc/hsync-rendezvous/group-keys
 ```
 
 Notes:

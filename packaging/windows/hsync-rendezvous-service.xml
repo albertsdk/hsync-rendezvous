@@ -28,11 +28,14 @@ keys contract.
   <!-- Protected buckets / private node: create the keys file (one
        bucket=<hex-group-key> line per protected bucket) and either add the
        keys-file option pointing at it to the <arguments> above, or uncomment
-       HSYNC_RENDEZVOUS_KEYS_FILE below. For a fully private node (every bucket
-       gated) also uncomment HSYNC_RENDEZVOUS_PRIVATE. The service reads the file
-       once at startup and never writes it. -->
+       HSYNC_RENDEZVOUS_KEYS_FILE below. List the protected buckets in
+       HSYNC_RENDEZVOUS_PROTECTED_BUCKETS (comma/space-separated); for a fully
+       private node (every bucket gated) also uncomment
+       HSYNC_RENDEZVOUS_PRIVATE. The service reads the file once at startup and
+       never writes it. -->
   <!--
   <env name="HSYNC_RENDEZVOUS_KEYS_FILE" value="C:\ProgramData\hsync-rendezvous\group-keys"/>
+  <env name="HSYNC_RENDEZVOUS_PROTECTED_BUCKETS" value="shared,home"/>
   <env name="HSYNC_RENDEZVOUS_PRIVATE" value="1"/>
   -->
 

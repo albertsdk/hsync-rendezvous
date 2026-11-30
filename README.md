@@ -130,7 +130,8 @@ clients at the node with the `--rendezvous-server` option
   statistics leave the process.
 - **Zero-knowledge / protected buckets** — group tokens are HMAC-SHA256
   capabilities compared in constant time; refusals are uniform and never reveal
-  whether a bucket exists.
+  whether a bucket exists. `HSYNC_RENDEZVOUS_PROTECTED_BUCKETS` (comma- or
+  space-separated) names the buckets to gate while the rest stay open.
 - **Rigid schema** — every `rdv/1` frame rejects unknown fields; malformed
   frames are silently dropped, never reinterpreted.
 - **One wire protocol** — `protocol-spec/rdv-1.md` is the single source of

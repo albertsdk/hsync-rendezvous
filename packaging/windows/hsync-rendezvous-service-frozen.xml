@@ -25,9 +25,11 @@
 
   <!-- The installer creates group-keys empty (open mode) and grants write
        access to administrators only, read access to LocalService. Provision
-       one bucket=<hex-group-key> line per protected bucket there, then
-       uncomment this block for a private node (every bucket gated). -->
+       one bucket=<hex-group-key> line per protected bucket there, then uncomment
+       HSYNC_RENDEZVOUS_PROTECTED_BUCKETS (comma/space-separated) to gate those
+       buckets, or both lines below for a private node (every bucket gated). -->
   <!--
+  <env name="HSYNC_RENDEZVOUS_PROTECTED_BUCKETS" value="shared,home"/>
   <env name="HSYNC_RENDEZVOUS_PRIVATE" value="1"/>
   -->
 

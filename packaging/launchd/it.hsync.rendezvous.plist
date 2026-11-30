@@ -24,16 +24,17 @@ first, e.g. `sudo install -d -m 0700 /usr/local/var/hsync-rendezvous`).
         <string>exec /usr/local/bin/hsync-rendezvous run --listen-host 0.0.0.0 --listen-port 443 --identity /usr/local/var/hsync-rendezvous/identity.pem --keys-fd 3 3&lt;/etc/hsync-rendezvous/group-keys</string>
     </array>
 
-    <!-- Private node (protected-bucket policy node-wide): require a valid bucket_token on every
-         frame. Uncomment to enable; the node then needs a group key for every
-         bucket it serves and fails fast at startup when it has none. -->
-    <!--
+    <!-- Per-bucket protection: list protected buckets comma- or space-separated
+         (e.g. shared,home); each needs its bucket=<derived-key> line in the
+         group-keys file. Empty means no protected buckets (open). A private node
+         (every bucket gated) uncomments HSYNC_RENDEZVOUS_PRIVATE instead. -->
     <key>EnvironmentVariables</key>
     <dict>
-        <key>HSYNC_RENDEZVOUS_PRIVATE</key>
-        <string>1</string>
+        <key>HSYNC_RENDEZVOUS_PROTECTED_BUCKETS</key>
+        <string></string>
+        <!-- <key>HSYNC_RENDEZVOUS_PRIVATE</key> -->
+        <!-- <string>1</string> -->
     </dict>
-    -->
 
     <key>RunAtLoad</key>
     <true/>

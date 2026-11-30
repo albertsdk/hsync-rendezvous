@@ -27,6 +27,7 @@ from hsync_rendezvous.cli import (
     _remove_ready_file,
     _resolve_identity,
     _resolve_metrics,
+    _resolve_protected_buckets,
     _watchdog_loop,
     _write_ready_file,
     app,
@@ -349,6 +350,37 @@ def test_private_option_is_documented_in_help() -> None:
     output = _plain(result.output)
     assert "--private" in output
     assert "HSYNC_RENDEZVOUS_PRIVATE" in output
+
+
+def test_protected_buckets_env_splits_on_commas_and_whitespace(monkeypatch) -> None:
+    monkeypatch.setenv("HSYNC_RENDEZVOUS_PROTECTED_BUCKETS", "shared, home\tdocs  shared")
+    assert _resolve_protected_buckets([]) == ["shared", "home", "docs"]
+
+
+def test_protected_buckets_env_empty_is_open(monkeypatch) -> None:
+    monkeypatch.setenv("HSYNC_RENDEZVOUS_PROTECTED_BUCKETS", "  ,  ")
+    assert _resolve_protected_buckets([]) == []
+
+
+def test_protected_buckets_flag_wins_over_env(monkeypatch) -> None:
+    monkeypatch.setenv("HSYNC_RENDEZVOUS_PROTECTED_BUCKETS", "shared")
+    assert _resolve_protected_buckets(["home"]) == ["home"]
+
+
+def test_protected_buckets_invalid_name_fails_fast() -> None:
+    result = runner.invoke(
+        app, ["run"], env={"HSYNC_RENDEZVOUS_PROTECTED_BUCKETS": "not a bucket!"}
+    )
+    assert result.exit_code == 2
+    combined = result.output + getattr(result, "stderr", "") or result.output
+    assert "invalid protected bucket name" in combined
+
+
+def test_protected_buckets_option_is_documented_in_help() -> None:
+    result = runner.invoke(app, ["run", "--help"])
+    assert result.exit_code == 0
+    output = _plain(result.output)
+    assert "HSYNC_RENDEZVOUS_PROTECTED_BUCKETS" in output
 
 
 def test_ready_file_helpers_write_pid_and_remove(tmp_path) -> None:

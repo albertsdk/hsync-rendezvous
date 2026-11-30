@@ -72,11 +72,10 @@ The full format, the client-side token derivation and the rotation procedure
 live in [usage.md → Group keys](usage.md#group-keys---keys-fd----keys-file) and
 [usage.md → Provisioning and key rotation](usage.md#provisioning-and-key-rotation).
 
-A drop-in
-cannot append an argument to `ExecStart`, so replace the whole command while
-keeping the identity path, the keys source and the credential redirection.
-`--protected-bucket` is repeatable: pass it once per bucket to protect
-(`--protected-bucket shared --protected-bucket home`):
+Provisioning keys never turns a bucket on by itself. List the buckets to gate in
+`HSYNC_RENDEZVOUS_PROTECTED_BUCKETS` (comma- or space-separated) with an
+environment drop-in; every other bucket stays open. The unit's command is left
+untouched:
 
 ```bash
 sudo systemctl edit hsync-rendezvous.service
@@ -84,8 +83,12 @@ sudo systemctl edit hsync-rendezvous.service
 
 ```ini
 [Service]
-ExecStart=
-ExecStart=/bin/sh -c 'exec /usr/bin/hsync-rendezvous run --listen-host 0.0.0.0 --listen-port 443 --identity /var/lib/hsync-rendezvous/identity.pem --protected-bucket BUCKET --keys-fd 5 5<"$CREDENTIALS_DIRECTORY/group-keys"'
+Environment=HSYNC_RENDEZVOUS_PROTECTED_BUCKETS=shared,home
+```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl restart hsync-rendezvous.service
 ```
 
 For a fully private node (every bucket gated), an environment drop-in is enough
@@ -134,11 +137,11 @@ sudo systemctl restart hsync-rendezvous.service
 ```
 
 Open port 53 (UDP and TCP) in the host firewall too, and free that port if the local resolver
-already holds it. If you provisioned group keys, this override **loses** the
-unit's automatic `--keys-fd`: keep `LoadCredential=` and append
-`--keys-fd 5 5<"$CREDENTIALS_DIRECTORY/group-keys"` to the command (as in the
-protected-bucket example above). See `--listen-ports` in
-[usage.md](usage.md#run-options).
+already holds it. If you provisioned group keys, this override also has to pass
+them: keep `LoadCredential=` and append
+`--keys-fd 5 5<"$CREDENTIALS_DIRECTORY/group-keys"` to the command. The
+protected-bucket and private settings travel in `Environment=`, so they are kept.
+See `--listen-ports` in [usage.md](usage.md#run-options).
 
 ## Verify the node is running
 
