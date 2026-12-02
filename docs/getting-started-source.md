@@ -124,7 +124,8 @@ sudo systemctl enable --now hsync-rendezvous.service
 
 Edit the executable path inside the unit to your venv or binary. macOS
 (`packaging/launchd/`) and Windows (`packaging/windows/`) units are provided
-too; the unit reference is
+too — the macOS wrapper reads a group-keys file only when one exists, so an
+unprovisioned node still starts open; the unit reference is
 [usage.md → Deploying as a service](usage.md#deploying-as-a-service) and the
 operating procedures (watchdog, log bounds, identity backup and rotation,
 upgrades, reachability probe) are in [operations.md](operations.md).

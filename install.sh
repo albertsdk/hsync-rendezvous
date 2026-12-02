@@ -44,6 +44,7 @@ Options:
   --install-dir PATH      Configuration directory
   --public-port PORT      Host UDP port clients connect to (default: 443)
   --private               Run a private node: every frame requires a bucket token
+                          (requires --keys-file with at least one key)
   --keys-file PATH        Group-keys file for protected buckets / private mode
   --image-digest DIGEST   Pin an exact image digest (sha256:…) instead of a tag
   --no-verify             Skip the container image signature verification
@@ -629,19 +630,25 @@ EOF
     chmod 600 "${INSTALL_DIR}/.env"
 }
 
-update_env_value() {
+# Set key=value in .env: replace the line when present, otherwise append it. The
+# update path reuses an existing file, so a setting introduced by a later version
+# (or by an explicit --private/--keys-file) has no line to replace yet.
+upsert_env_value() {
     local key="$1"
     local value="$2"
     local env_file="${INSTALL_DIR}/.env"
     local temporary_file="${env_file}.tmp"
+    local replaced=false
 
     while IFS= read -r line || [[ -n "${line}" ]]; do
         if [[ "${line}" == "${key}="* ]]; then
             printf '%s=%s\n' "${key}" "${value}"
+            replaced=true
         else
             printf '%s\n' "${line}"
         fi
     done < "${env_file}" > "${temporary_file}"
+    [[ "${replaced}" == true ]] || printf '%s=%s\n' "${key}" "${value}" >> "${temporary_file}"
     mv "${temporary_file}" "${env_file}"
     chmod 600 "${env_file}"
 }
@@ -667,9 +674,19 @@ install_files() {
     if [[ -e "${env_file}" || -e "${compose_file}" ]]; then
         [[ -f "${env_file}" && -f "${compose_file}" ]] ||
             fail "partial installation in ${INSTALL_DIR}; refusing to overwrite it"
-        update_env_value HSYNC_RENDEZVOUS_IMAGE "${IMAGE_REF}"
+        upsert_env_value HSYNC_RENDEZVOUS_IMAGE "${IMAGE_REF}"
         if [[ "${PUBLIC_PORT_SET}" == true ]]; then
-            update_env_value RENDEZVOUS_HOST_PORT "${PUBLIC_PORT}"
+            upsert_env_value RENDEZVOUS_HOST_PORT "${PUBLIC_PORT}"
+        fi
+        # Apply the gating flags the operator passed on this run. Absent flags
+        # never clear an existing setting: a plain re-run updates the image and
+        # must not silently reopen a private node.
+        if [[ -n "${KEYS_FILE}" ]]; then
+            upsert_env_value HSYNC_RENDEZVOUS_KEYS_PATH "${KEYS_FILE}"
+            upsert_env_value HSYNC_RENDEZVOUS_KEYS_FILE "/keys"
+        fi
+        if [[ "${PRIVATE}" == true ]]; then
+            upsert_env_value HSYNC_RENDEZVOUS_PRIVATE "1"
         fi
         printf 'Reusing existing TLS identity in %s\n' "${INSTALL_DIR}"
         return
@@ -732,6 +749,15 @@ or install Docker Engine from https://docs.docker.com/engine/install/ instead of
     IMAGE_REF="$(image_reference)"
     if [[ -n "${KEYS_FILE}" && ! -f "${KEYS_FILE}" ]]; then
         fail "group-keys file not found: ${KEYS_FILE}"
+    fi
+    # A private node refuses to start without a group key (exit code 2, then a
+    # restart loop), so the installer rejects that combination before writing
+    # anything instead of shipping a container that can never become healthy.
+    if [[ "${PRIVATE}" == true ]]; then
+        [[ -n "${KEYS_FILE}" ]] ||
+            fail "--private needs --keys-file PATH: a private node refuses to start without at least one group key, so the container would exit 2 on every boot"
+        grep -q -E '^[[:space:]]*[^#[:space:]]' "${KEYS_FILE}" ||
+            fail "the group-keys file has no bucket=<key> line, so a private node would exit 2 on every boot; mint one key per bucket with 'openssl rand -hex 32'"
     fi
 
     printf 'Install directory: %s\n' "${INSTALL_DIR}"

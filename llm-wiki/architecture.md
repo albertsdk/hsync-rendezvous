@@ -175,7 +175,9 @@ UDP :443 + TCP :443
   SystemCallFilter, `Type=notify` + `WatchdogSec=` so readiness means "every
   listener bound" and a wedged event loop is restarted, plus explicit restart
   bounds and cgroup caps — decisions 68/69), launchd plist
-  (`packaging/launchd/it.hsync.rendezvous.plist`), WinSW service definition
+  (`packaging/launchd/it.hsync.rendezvous.plist`: the wrapper opens the
+  group-keys descriptor only when the file exists, so an unprovisioned node
+  boots open — decision 53), WinSW service definition
   (`packaging/windows/hsync-rendezvous-service.xml`). The `.deb` maintainer scripts
   stop the node on an upgrade without touching the administrator's enablement and
   start it again only when it was enabled (decision 70).

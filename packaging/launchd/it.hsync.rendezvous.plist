@@ -4,13 +4,17 @@
 
 Install (system-wide daemon):
   sudo cp packaging/launchd/it.hsync.rendezvous.plist /Library/LaunchDaemons/
-  sudo install -m 0640 -o root -g wheel /path/to/group-keys /etc/hsync-rendezvous/group-keys
   sudo launchctl rendezvous system /Library/LaunchDaemons/it.hsync.rendezvous.plist
 
-The shell wrapper exposes the group-keys file as fd 3 (read once at startup
-via HSYNC_RENDEZVOUS_KEYS_FD); the only thing written to disk (no-log) is the
-persistent TLS identity under /usr/local/var/hsync-rendezvous (create the directory
-first, e.g. `sudo install -d -m 0700 /usr/local/var/hsync-rendezvous`).
+Protected buckets are optional. The shell wrapper exposes
+/etc/hsync-rendezvous/group-keys as fd 3 (read once at startup via
+HSYNC_RENDEZVOUS_KEYS_FD) ONLY when that file exists, so a fresh install starts
+in open mode; provision the file for protected buckets:
+  sudo install -m 0640 -o root -g wheel /path/to/group-keys /etc/hsync-rendezvous/group-keys
+
+The only thing written to disk (no-log) is the persistent TLS identity under
+/usr/local/var/hsync-rendezvous (create the directory first, e.g.
+`sudo install -d -m 0700 /usr/local/var/hsync-rendezvous`).
 -->
 <plist version="1.0">
 <dict>
@@ -21,7 +25,7 @@ first, e.g. `sudo install -d -m 0700 /usr/local/var/hsync-rendezvous`).
     <array>
         <string>/bin/sh</string>
         <string>-c</string>
-        <string>exec /usr/local/bin/hsync-rendezvous run --listen-host 0.0.0.0 --listen-port 443 --identity /usr/local/var/hsync-rendezvous/identity.pem --keys-fd 3 3&lt;/etc/hsync-rendezvous/group-keys</string>
+        <string>if [ -r /etc/hsync-rendezvous/group-keys ]; then exec /usr/local/bin/hsync-rendezvous run --listen-host 0.0.0.0 --listen-port 443 --identity /usr/local/var/hsync-rendezvous/identity.pem --keys-fd 3 3&lt;/etc/hsync-rendezvous/group-keys; else exec /usr/local/bin/hsync-rendezvous run --listen-host 0.0.0.0 --listen-port 443 --identity /usr/local/var/hsync-rendezvous/identity.pem; fi</string>
     </array>
 
     <!-- Per-bucket protection: list protected buckets comma- or space-separated

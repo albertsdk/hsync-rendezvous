@@ -13,6 +13,7 @@ is covered separately by ``test_compile_script.py``).
 
 from __future__ import annotations
 
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -51,9 +52,12 @@ def test_frozen_service_passes_the_keys_file() -> None:
 
 
 def test_source_service_documents_the_keys_file() -> None:
+    """The gating switches are documented inside a comment, so a fresh service
+    starts in open mode (``test_packaging_defaults.py`` asserts none is active)."""
     xml = (_WINDOWS / "hsync-rendezvous-service.xml").read_text(encoding="utf-8")
     assert "HSYNC_RENDEZVOUS_KEYS_FILE" in xml
-    assert "HSYNC_RENDEZVOUS_PRIVATE" in xml
+    commented = "".join(re.findall(r"<!--.*?-->", xml, re.DOTALL))
+    assert "HSYNC_RENDEZVOUS_PRIVATE" in commented
 
 
 def test_windows_service_xml_is_well_formed() -> None:

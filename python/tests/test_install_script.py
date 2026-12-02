@@ -34,6 +34,13 @@ IMAGE = "ghcr.io/albertsdk/hsync-rendezvous"
 LATEST_TAG = "v9.9.9"
 
 
+def _group_keys(base: Path) -> Path:
+    """A provisioned keys file: one ``bucket=<hex-key>`` line the node accepts."""
+    keys = base / "group-keys"
+    keys.write_text(f"shared={'0' * 64}\n", encoding="utf-8")
+    return keys
+
+
 def _restricted_bin(tmp_path: Path) -> Path:
     """A minimal PATH dir without docker, so a real docker on the runner cannot
     leak into the "docker missing" preflight tests."""
@@ -80,7 +87,7 @@ def _run(
 ) -> tuple[subprocess.CompletedProcess[str], Path, Path]:
     """Run ``install.sh`` (``--no-start`` by default) with stubbed tools."""
     bindir = tmp_path / "bin"
-    bindir.mkdir()
+    bindir.mkdir(exist_ok=True)
     # A snap-packaged docker is exposed through /snap/bin; mirror that layout so
     # the installer's snap detection sees the same path shape.
     docker_dir = tmp_path / "snap" / "bin" if snap_docker else bindir
@@ -277,6 +284,78 @@ def test_latest_version_resolves_and_is_verified(tmp_path: Path) -> None:
     env_file = (state / ".env").read_text(encoding="utf-8")
     assert f"HSYNC_RENDEZVOUS_IMAGE={IMAGE}:{LATEST_TAG}" in env_file
     assert f"{IMAGE}:{LATEST_TAG}" in log.read_text(encoding="utf-8")
+
+
+def test_default_install_configures_an_open_node(tmp_path: Path) -> None:
+    """The generated .env and compose file gate nothing: the first test of the
+    platform must not need group keys or a private switch."""
+    proc, state, _log = _run(tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    env_file = (state / ".env").read_text(encoding="utf-8")
+    assert "HSYNC_RENDEZVOUS_PRIVATE" not in env_file
+    assert "HSYNC_RENDEZVOUS_PROTECTED_BUCKETS" not in env_file
+    assert "HSYNC_RENDEZVOUS_KEYS_PATH=/dev/null" in env_file
+    compose = (state / "compose.yaml").read_text(encoding="utf-8")
+    assert "--private" not in compose
+    assert "--protected-bucket" not in compose
+
+
+def test_keys_file_alone_never_protects_a_bucket(tmp_path: Path) -> None:
+    """Keys are a precondition, not a switch: only ``--private`` gates the node."""
+    keys = _group_keys(tmp_path)
+    proc, state, _log = _run(tmp_path, "--keys-file", str(keys))
+    assert proc.returncode == 0, proc.stderr
+    env_file = (state / ".env").read_text(encoding="utf-8")
+    assert f"HSYNC_RENDEZVOUS_KEYS_PATH={keys}" in env_file
+    assert "HSYNC_RENDEZVOUS_KEYS_FILE=/keys" in env_file
+    assert "HSYNC_RENDEZVOUS_PRIVATE" not in env_file
+
+
+def test_private_flag_writes_the_switch(tmp_path: Path) -> None:
+    keys = _group_keys(tmp_path)
+    proc, state, _log = _run(tmp_path, "--private", "--keys-file", str(keys))
+    assert proc.returncode == 0, proc.stderr
+    env_file = (state / ".env").read_text(encoding="utf-8")
+    assert "HSYNC_RENDEZVOUS_PRIVATE=1" in env_file
+
+
+def test_private_without_a_keys_file_fails_before_writing(tmp_path: Path) -> None:
+    """A private node exits 2 without a group key, so the installer must refuse
+    instead of starting a container that can never become healthy."""
+    proc, state, _log = _run(tmp_path, "--private")
+    assert proc.returncode != 0
+    assert "--keys-file" in proc.stderr
+    assert not state.exists()
+
+
+def test_private_with_a_keyless_file_fails_before_writing(tmp_path: Path) -> None:
+    keys = tmp_path / "group-keys"
+    keys.write_text("# no keys provisioned yet\n", encoding="utf-8")
+    proc, state, _log = _run(tmp_path, "--private", "--keys-file", str(keys))
+    assert proc.returncode != 0
+    assert "bucket=<key>" in proc.stderr
+    assert not state.exists()
+
+
+def test_rerun_applies_the_gating_flags_without_reopening_the_node(tmp_path: Path) -> None:
+    """The update path reuses .env, so an explicit --private/--keys-file must land
+    there, and a plain re-run must never clear an existing private switch."""
+    keys = _group_keys(tmp_path)
+    state = tmp_path / "state"
+    first, _state, _log = _run(tmp_path, install_dir=state)
+    assert first.returncode == 0, first.stderr
+    assert "HSYNC_RENDEZVOUS_PRIVATE" not in (state / ".env").read_text(encoding="utf-8")
+
+    second, _state, _log = _run(tmp_path, "--private", "--keys-file", str(keys), install_dir=state)
+    assert second.returncode == 0, second.stderr
+    env_file = (state / ".env").read_text(encoding="utf-8")
+    assert "HSYNC_RENDEZVOUS_PRIVATE=1" in env_file
+    assert f"HSYNC_RENDEZVOUS_KEYS_PATH={keys}" in env_file
+    assert "HSYNC_RENDEZVOUS_KEYS_FILE=/keys" in env_file
+
+    third, _state, _log = _run(tmp_path, install_dir=state)
+    assert third.returncode == 0, third.stderr
+    assert "HSYNC_RENDEZVOUS_PRIVATE=1" in (state / ".env").read_text(encoding="utf-8")
 
 
 def test_release_workflow_signs_the_image() -> None:

@@ -162,6 +162,12 @@ in the keys file with `--protected-bucket` (it additionally gates `leave` and
 refuses to start with an empty keys file) — see
 [usage.md → Private node](usage.md#private-node-authenticated-rendezvous).
 
+The installer refuses `--private` without `--keys-file`, and a keys file with no
+`bucket=<key>` line, **before writing anything**: such a node exits with code 2 on
+every boot. On an existing installation the two flags are applied to the
+generated `.env`, while a plain re-run (image update) keeps whatever gating is
+already configured.
+
 The full format, the client-side token derivation and the key-rotation procedure
 are in [usage.md → Group keys](usage.md#group-keys---keys-fd----keys-file).
 
@@ -192,7 +198,7 @@ docker compose up -d
 `docker compose down` does not delete the identity directory. To update, run the
 installer again with the same directory: it updates the pinned image version
 while preserving the TLS identity (so the fingerprint clients pinned stays the
-same).
+same) and the protected-bucket/private settings already in `.env`.
 
 ```bash
 ./install.sh

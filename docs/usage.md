@@ -599,7 +599,7 @@ Ready-made units are in `packaging/`:
 | OS | Unit | Install |
 |---|---|---|
 | <img src="assets/os/linux.svg" alt="Linux" width="16" height="16"> Linux | `packaging/systemd/hsync-rendezvous.service` | `sudo cp … /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now hsync-rendezvous` — hardened (DynamicUser, syscall filter); group keys are read from a systemd credential. |
-| <img src="assets/os/apple.svg" alt="macOS" width="16" height="16"> macOS | `packaging/launchd/it.hsync.rendezvous.plist` | `sudo cp … /Library/LaunchDaemons/ && sudo launchctl rendezvous system …` — group keys are exposed as fd 3 by the embedded shell wrapper. |
+| <img src="assets/os/apple.svg" alt="macOS" width="16" height="16"> macOS | `packaging/launchd/it.hsync.rendezvous.plist` | `sudo cp … /Library/LaunchDaemons/ && sudo launchctl rendezvous system …` — the embedded shell wrapper exposes group keys as fd 3 only when `/etc/hsync-rendezvous/group-keys` exists, so a fresh unit starts open. |
 | <img src="assets/os/windows.svg" alt="Windows" width="16" height="16"> Windows | `packaging/windows/hsync-rendezvous-service.xml` | WinSW v2: rename `WinSW-x64.exe` to `hsync-rendezvous-service.exe` next to the XML, adjust the venv path, then `.\hsync-rendezvous-service.exe install` + `start`. |
 
 Edit the executable paths inside each unit to the location of your venv.
