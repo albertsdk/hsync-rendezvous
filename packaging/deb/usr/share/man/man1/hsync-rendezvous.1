@@ -322,7 +322,12 @@ Set to
 .I 1
 to require a valid
 .I bucket_token
-on every frame (private node); same as
+on every frame (private node), or to
+.I 0
+to turn private mode off (commenting the line does not undo a setting supplied
+by the unit or another drop\-in). Private mode needs at least one
+.I bucket=<hex\-key>
+line, or the node refuses to start (exit code 2). Same as
 .BR "run \-\-private" .
 .TP
 .B HSYNC_RENDEZVOUS_RELAY

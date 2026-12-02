@@ -107,7 +107,7 @@ Prints the version and the protocol, e.g.
 | `HSYNC_RENDEZVOUS_IDENTITY` | Same as `--identity`; overrides the default state path of the persistent TLS identity. |
 | `HSYNC_STATE_DIR` | Installation state directory; the default identity lives under its `rendezvous/` subdirectory. |
 | `HSYNC_RENDEZVOUS_EPHEMERAL` | Same as `--ephemeral`; set to `1` to keep the identity in memory (no identity file). |
-| `HSYNC_RENDEZVOUS_PRIVATE` | Same as `--private`; set to `1` to require a valid `bucket_token` on every frame. |
+| `HSYNC_RENDEZVOUS_PRIVATE` | Same as `--private`; a boolean: `1`/`true` requires a valid `bucket_token` on every frame, `0`/`false` disables it. Set it to `0` to turn private mode off in a drop-in — commenting the line is not enough if the unit or another drop-in sets it. Private mode needs at least one `bucket=<hex-key>` line (starting with none fails fast, exit code 2). |
 | `HSYNC_RENDEZVOUS_RELAY` | Same as `--relay`; `0` disables the data relay (discovery-only), `1` forces it on. |
 | `HSYNC_RENDEZVOUS_RELAY_IDLE_TIMEOUT` | Same as `--relay-idle-timeout`. |
 | `HSYNC_RENDEZVOUS_RELAY_SESSION_BYTES` | Same as `--relay-session-bytes`. |
@@ -609,7 +609,7 @@ Edit the executable paths inside each unit to the location of your venv.
 | Symptom | Cause / fix |
 |---|---|
 | `configuration error: protected bucket(s) without a group key …` | You declared `--protected-bucket` without provisioning its key: pass `--keys-fd`/`HSYNC_RENDEZVOUS_KEYS_FD` or `--keys-file`/`HSYNC_RENDEZVOUS_KEYS_FILE` with a matching `bucket=<key>` line. |
-| `configuration error: private node without any group key …` | You started a private node (`--private` / `HSYNC_RENDEZVOUS_PRIVATE=1`) without provisioning a key: pass a keys source with at least one `bucket=<key>` line. |
+| `configuration error: private node without any group key …` | You started a private node (`--private` / `HSYNC_RENDEZVOUS_PRIVATE=1`) without provisioning a key: pass a keys source with at least one `bucket=<key>` line. To run open instead, set `HSYNC_RENDEZVOUS_PRIVATE=0` (a commented-out line does not disable a setting another unit or drop-in provides). After repeated restarts, also run `systemctl reset-failed hsync-rendezvous` before starting it again. |
 | `configuration error: cannot open group keys file …` | `--keys-file` points at a missing or unreadable path: create the file and grant read access to the service account (`LocalService` on Windows). |
 | `configuration error: --keys-fd and --keys-file are mutually exclusive` | Pass one key source only. |
 | `configuration error: duplicate group key for bucket …` | The keys source lists the same bucket twice: keep exactly one line per bucket. |

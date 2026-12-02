@@ -104,6 +104,22 @@ for every provisioned bucket, plus `leave` gating and the empty-keys-file
 refusal — is in the shared reference
 [usage.md → Private node](usage.md#private-node-authenticated-rendezvous).
 
+Private mode needs at least one key: with a `group-keys` file that holds only
+comments the node refuses to start (`configuration error: private node without
+any group key …`, exit code 2, then a restart loop). To run it open instead of
+provisioning keys, turn the switch off explicitly in a drop-in — commenting the
+line is not enough if the unit or another drop-in already sets it:
+
+```ini
+[Service]
+Environment=HSYNC_RENDEZVOUS_PRIVATE=0
+```
+
+```bash
+sudo systemctl reset-failed hsync-rendezvous.service   # the limiter holds restarts
+sudo systemctl restart hsync-rendezvous.service
+```
+
 ## Start the service
 
 The package never enables the service automatically (opt-in start):
