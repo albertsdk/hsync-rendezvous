@@ -7,24 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-
-- The macOS launchd unit starts an open node when no `group-keys` file exists,
-  instead of failing on an unprovisioned host.
-- `install.sh --private` without a keys file holding a `bucket=<key>` line is
-  refused before writing anything, instead of starting a container that exits 2
-  on every boot; a re-run with `--private`/`--keys-file` now applies them to the
-  existing `.env` instead of ignoring them.
+## [1.2.0] - 2026-12-05
 
 ### Added
 
 - Tests pin that every shipped unit and the installer configure an open
   rendezvous node (no protected-bucket or private default).
-
-## [1.2.0]
-
-### Added
-
 - `epoch` in `register` and every `peers[]` entry: the leadership term the client uses
   to settle a partition heal.
 
@@ -43,6 +31,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The macOS launchd unit starts an open node when no `group-keys` file exists,
+  instead of failing on an unprovisioned host.
+- `install.sh --private` without a keys file holding a `bucket=<key>` line is
+  refused before writing anything, instead of starting a container that exits 2
+  on every boot; a re-run with `--private`/`--keys-file` now applies them to the
+  existing `.env` instead of ignoring them.
 - A query to a partly-expired group (21-79 peers, fewer live than the requested
   limit) could spin the node at 100% CPU forever; the sampler now bounds its
   attempts.
