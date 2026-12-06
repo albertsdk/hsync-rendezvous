@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from hsync_common.streams import close_writer
+
 from hsync_rendezvous.protocol import (
     PROTOCOL_VERSION_RDV,
     RDV_FRAME_ADAPTER,
@@ -39,15 +41,6 @@ __all__ = [
 def terminate(payload: bytes) -> bytes:
     """Terminate one serialized frame the way ``rdv/1`` NDJSON expects."""
     return payload + b"\n"
-
-
-def close_writer(writer: Any) -> None:
-    """Close a stream writer, tolerating an already-closed stream."""
-    try:
-        if not writer.is_closing():
-            writer.close()
-    except Exception:
-        return
 
 
 async def refuse(writer: Any, error: RdvError) -> None:
