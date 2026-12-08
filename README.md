@@ -16,6 +16,11 @@ through the node (see [Usage](docs/usage.md)).
 
 > New to HSYNC? Start with the [HSYNC Ecosystem](https://github.com/albertsdk/hsync/blob/main/README.md) for an overview of the platform before deploying a rendezvous.
 
+> [!NOTE]
+> **You do not need a rendezvous node on a single LAN.** HSYNC peers discover each
+> other over mDNS there. Run this node when devices are on different networks and
+> a direct path is not available.
+
 **Why it exists:** the [HSYNC Client](https://github.com/albertsdk/hsync-client)'s
 [p2p Mode](https://github.com/albertsdk/hsync-client/blob/main/docs/p2p-mode.md)
 discovers peers over mDNS on the local network. A rendezvous extends that same
