@@ -40,11 +40,14 @@ implementations sharing the same spec and fixtures (see the
 
 ---
 
-[![License: BSD 3-Clause](https://img.shields.io/badge/License-BSD_3--Clause-brightgreen.svg)](LICENSE)
-[![Release](https://img.shields.io/github/v/release/albertsdk/hsync-rendezvous)](https://github.com/albertsdk/hsync-rendezvous/releases/latest)
-[![Python 3.12+](https://img.shields.io/badge/Python-3.12+-blue.svg)](https://www.python.org/)
-[![C11 (planned)](https://img.shields.io/badge/C-11_(planned)-A8B9CC.svg)](c/)
-[![Status: v1](https://img.shields.io/badge/Status-v1-yellow.svg)](docs/README.md)
+<p align="center">
+  <a href="https://github.com/albertsdk/hsync-rendezvous/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/albertsdk/hsync-rendezvous/ci.yml?branch=main&amp;label=CI&amp;logo=github" alt="CI build status"></a>
+  <a href="https://codecov.io/gh/albertsdk/hsync-rendezvous"><img src="https://codecov.io/gh/albertsdk/hsync-rendezvous/graph/badge.svg?branch=main" alt="Test coverage"></a>
+  <a href="https://github.com/albertsdk/hsync-rendezvous/releases/latest"><img src="https://img.shields.io/github/v/release/albertsdk/hsync-rendezvous?sort=semver&amp;label=release" alt="Latest release"></a>
+  <a href="https://github.com/albertsdk/hsync-rendezvous/pkgs/container/hsync-rendezvous"><img src="https://img.shields.io/badge/ghcr.io-hsync--rendezvous-2496ED?logo=docker&amp;logoColor=white" alt="Container image on ghcr.io"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/albertsdk/hsync-rendezvous?label=license" alt="License: BSD-3-Clause"></a>
+  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/stack-Python_3-3776AB?logo=python&amp;logoColor=white" alt="Technology stack: Python 3"></a>
+</p>
 
 ---
 
