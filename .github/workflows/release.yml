@@ -356,7 +356,7 @@ jobs:
         run: |
           cd assets
           sha256sum * > SHA256SUMS
-      - uses: softprops/action-gh-release@v3.0.4
+      - uses: softprops/action-gh-release@v3.0.5
         if: github.event_name == 'push' || inputs.create_release
         with:
           # No target_commitish: the tag already points at the release commit,
