@@ -23,6 +23,10 @@ jobs:
   python:
     name: lint + tests (py${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    # OIDC lets the coverage upload authenticate to Codecov without a token.
+    permissions:
+      contents: read
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -83,9 +87,22 @@ jobs:
         working-directory: hsync-rendezvous/python
         run: poetry run mypy src/hsync_rendezvous
 
+      # Coverage is reported from the primary matrix entry only, so Codecov
+      # receives a single report per commit. `--source` keeps the tests and the
+      # sibling hsync-common checkout out of the measurement.
       - name: Unit tests (python/tests)
         working-directory: hsync-rendezvous/python
-        run: poetry run pytest -q
+        run: |
+          poetry run coverage run --source=src/hsync_rendezvous -m pytest -q
+          poetry run coverage xml
+
+      - name: Upload coverage to Codecov
+        if: matrix.python-version == '3.13'
+        uses: codecov/codecov-action@v7.1.1
+        with:
+          use_oidc: true
+          files: hsync-rendezvous/python/coverage.xml
+          fail_ci_if_error: false
 
       - name: Ruff (lint — language-neutral tests/ and bench/)
         working-directory: hsync-rendezvous

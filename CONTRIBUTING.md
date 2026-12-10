@@ -120,6 +120,11 @@ available).
 # full suite, or a single test
 cd hsync-rendezvous/python && .venv/bin/python -m pytest -q
 cd hsync-rendezvous/python && .venv/bin/python -m pytest -q tests/test_handler.py::test_name
+
+# coverage (same scoped measurement the CI uploads)
+cd hsync-rendezvous/python && .venv/bin/python -m coverage run \
+    --source=src/hsync_rendezvous -m pytest -q
+cd hsync-rendezvous/python && .venv/bin/python -m coverage report
 ```
 
 ### Black-box suite (language-neutral)
