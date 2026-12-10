@@ -16,6 +16,7 @@ methods are ordered from the simplest and most immediate to the most involved.
 | 4 | **RPM package** (`.rpm`) | <img src="assets/os/redhat.svg" alt="Red Hat" width="16" height="16"> <img src="assets/os/fedora.svg" alt="Fedora" width="16" height="16"> | A RHEL/Rocky/Alma/Fedora host without Docker, managed by systemd | [RPM package](getting-started-rpm.md) |
 | 5 | **Windows installer** (`.exe`) | <img src="assets/os/windows.svg" alt="Windows" width="16" height="16"> | A Windows Server x64 host: per-machine install, registers a Windows service | [Windows installer](getting-started-windows.md) |
 | 6 | **From source** (clone and run) |  | Development, or a host where you control the toolchain | [Run from source](getting-started-source.md) |
+| 7 | **PyPI package** (`hsync-rendezvous`) | <img src="assets/os/linux.svg" alt="Linux" width="16" height="16"> <img src="assets/os/apple.svg" alt="macOS" width="16" height="16"> <img src="assets/os/windows.svg" alt="Windows" width="16" height="16"> | You already run Python 3.12–3.14 and prefer `pipx`/`uv` | [PyPI package](getting-started-pypi.md) |
 
 All methods result in the same node. The node serves `rdv/1` over **QUIC/UDP
 and TLS/TCP** on the same ports; the port (443 by default) must be reachable

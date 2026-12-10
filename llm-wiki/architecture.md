@@ -258,7 +258,7 @@ UDP :443 + TCP :443
 
 ### Distribution & install entry points
 
-Four consumer-facing ways to run a node, kept identical in shape to
+Five consumer-facing ways to run a node, kept identical in shape to
 `hsync-server` (decisions #41):
 
 | Method | Files | Notes |
@@ -267,6 +267,7 @@ Four consumer-facing ways to run a node, kept identical in shape to
 | Docker / Compose | `Dockerfile`, `Dockerfile.dockerignore`, `python/entrypoint.sh`, `compose.yaml`, `docker.sh` | Build context = repo parent (needs the sibling `hsync-common`); the entrypoint opens the mounted group-keys file as fd 3; the container binds the unprivileged port 8443, the host maps `RENDEZVOUS_HOST_PORT` (default 443) for both `8443/udp` and `8443/tcp`; no new env vars. `docker.sh` builds/runs from source. |
 | Debian package | `packaging/deb/` (see above) | Hardened systemd unit, `DynamicUser`, `CAP_NET_BIND_SERVICE`, group keys as a systemd credential. |
 | From source | `run.sh` | Uniform clone-and-run: checks `../hsync-common`, creates `python/.venv` via Poetry, `exec hsync-rendezvous`. Mirrors `hsync-server/run.sh`. |
+| PyPI package | `python/pyproject.toml`, `.github/workflows/publish-pypi.yml` | `pipx install hsync-rendezvous` on Python 3.12–3.14: sdist/wheel only, with no bundled runtime (`uvloop` is skipped on Windows). Trusted Publishing (OIDC, `environment: pypi`), a `testpypi` dry run, and a tag/version gate before building. |
 
 ## Tests
 
