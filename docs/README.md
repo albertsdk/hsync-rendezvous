@@ -41,9 +41,9 @@ no NAT mapping reaches can still run their data plane through it (disable with
   443 on one transport can still reach the node — see `--listen-ports` in
   [usage.md](usage.md#run-options)
 
-Python 3.12–3.14 and Poetry are needed **only** for the
-[from-source](getting-started-source.md) method: the packages, the Windows
-installer and the container image bundle the runtime.
+Python 3.12–3.14 are needed for the [from-source](getting-started-source.md) and
+[PyPI package](getting-started-pypi.md) methods (Poetry only for from-source):
+the packages, the Windows installer and the container image bundle the runtime.
 
 ## Start here
 

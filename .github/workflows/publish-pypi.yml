@@ -1,0 +1,126 @@
+name: Publish to PyPI
+
+# Build the sdist/wheel of the Python implementation and publish them to PyPI with
+# Trusted Publishing (OIDC): no API token is stored in the repository. Before the
+# first release, configure a pending publisher on PyPI (and TestPyPI) with:
+#   owner: albertsdk, repository: hsync-rendezvous, workflow: publish-pypi.yml,
+#   environment: pypi  (TestPyPI: environment: testpypi)
+#
+# Triggers:
+# 1. vX.Y.Z tag pushed  →  publish the tagged version to PyPI.
+# 2. workflow_dispatch  →  build only, publish to TestPyPI (dry run), or publish
+#                          the current pyproject version to PyPI.
+#
+# Kept separate from release.yml so the binary/container pipeline and the Python
+# package pipeline fail independently.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Where to publish (build-only produces artifacts only)"
+        type: choice
+        options: ["build-only", "testpypi", "pypi"]
+        default: "build-only"
+
+# Least privilege by default; the publish jobs grant id-token: write themselves.
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-pypi-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build sdist + wheel
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with: { path: hsync-rendezvous }
+
+      # Path dependency: python/pyproject.toml points at ../../hsync-common for
+      # local development, while the published metadata pins the released PyPI
+      # version.
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: albertsdk/hsync-common
+          ref: main
+          path: hsync-common
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7.1.0
+        with: { python-version: "3.13" }
+
+      # A published version is immutable, so refuse a tag/version mismatch
+      # before anything is built or uploaded.
+      - name: Verify the tag matches the package version
+        if: startsWith(github.ref, 'refs/tags/v')
+        working-directory: hsync-rendezvous/python
+        run: |
+          python - <<'PY'
+          import os, pathlib, tomllib
+
+          version = tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["version"]
+          tag = os.environ["GITHUB_REF_NAME"]
+          assert tag == f"v{version}", f"tag {tag!r} does not match version {version!r}"
+          print(f"tag {tag} matches version {version}")
+          PY
+
+      - name: Install Poetry
+        run: pipx install poetry==2.4.1
+
+      - name: Build sdist and wheel
+        working-directory: hsync-rendezvous/python
+        run: poetry build
+
+      # Prove the published metadata resolves on its own: the wheel must install
+      # from PyPI (hsync-common included), answer --version without importing the
+      # CLI stack, and load the CLI for --help. It also fails fast when
+      # hsync-common has not been released yet.
+      - name: Install the wheel in a clean virtualenv
+        working-directory: hsync-rendezvous/python
+        run: |
+          python -m venv "${RUNNER_TEMP}/wheel-check"
+          "${RUNNER_TEMP}/wheel-check/bin/pip" install --quiet --upgrade pip
+          "${RUNNER_TEMP}/wheel-check/bin/pip" install --quiet dist/*.whl
+          "${RUNNER_TEMP}/wheel-check/bin/hsync-rendezvous" --version
+          "${RUNNER_TEMP}/wheel-check/bin/hsync-rendezvous" --help >/dev/null
+
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: dist
+          path: hsync-rendezvous/python/dist/
+
+  testpypi:
+    name: publish to TestPyPI
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.target == 'testpypi'
+    runs-on: ubuntu-latest
+    environment: testpypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+
+  pypi:
+    name: publish to PyPI
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.target == 'pypi')
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
