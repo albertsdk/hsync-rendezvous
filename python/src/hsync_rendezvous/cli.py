@@ -11,7 +11,6 @@ peer-related is ever written to disk.
 from __future__ import annotations
 
 import asyncio
-import ipaddress
 import os
 import re
 import select
@@ -28,6 +27,7 @@ import typer
 from hsync_common import ssl_utils
 from hsync_common.constants import RDV_DEFAULT_PORT, RDV_PORT_SET
 from hsync_common.endpoint import parse_host_port, parse_port_list
+from hsync_common.net import is_loopback_host
 from hsync_common.path_validation import is_valid_bucket_name
 from hsync_common.protocol.rdv_tokens import MIN_GROUP_KEY_CHARS, validate_group_key
 from hsync_common.protocol.rest import REST_METRICS_PATH
@@ -993,16 +993,6 @@ def _read_secret_file(path: str, *, what: str) -> str:
         os.close(fd)
 
 
-def _is_loopback_host(host: str) -> bool:
-    """True for a loopback literal or ``localhost``; nothing else is accepted."""
-    if host == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host.strip("[]")).is_loopback
-    except ValueError:
-        return False
-
-
 def _read_token(token_fd: int | None, token_file: str | None) -> str:
     """Read the single-line metrics bearer token from its descriptor or file."""
     resolved = _resolve_secret(
@@ -1053,7 +1043,7 @@ def _resolve_metrics(
                 "--metrics-token-fd / --metrics-token-file require --metrics-port"
             )
         return None
-    if not _is_loopback_host(host):
+    if not is_loopback_host(host):
         raise RendezvousConfigError(
             f"--metrics-host {host} is not a loopback address: /metrics serves plain "
             "HTTP and only listens on 127.0.0.1 or ::1 (front it with a proxy or an "
