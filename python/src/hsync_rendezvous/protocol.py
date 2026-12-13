@@ -23,6 +23,7 @@ from hsync_common.ids import CID_PATTERN
 from hsync_common.path_validation import is_valid_bucket_name
 from hsync_common.protocol.pairing import parse_fingerprint
 from hsync_common.protocol.rdv_tokens import BUCKET_TOKEN_LEN, is_valid_bucket_token
+from hsync_common.protocol.rendezvous import CAPACITY_MAX as CAPACITY_MAX
 from hsync_common.protocol.rendezvous import PROTOCOL_VERSION_RDV as PROTOCOL_VERSION_RDV
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, TypeAdapter
 
@@ -76,10 +77,9 @@ __all__ = [
 BucketProto = Literal["tcp", "udp"]
 
 # Advisory service-capacity hint domain (``0..32``; ``0`` = not a peer-download
-# seeder). Mirrors the authenticated ``serve_slots`` range (1..32); the rendezvous
-# relays the value in ``query`` responses but never treats it as authoritative
-# (ADR 0030) — the authoritative value stays on the authenticated WSS handshake.
-CAPACITY_MAX = 32
+# seeder). The bound is the hsync-common SSOT; the rendezvous relays the value in
+# ``query`` responses but never treats it as authoritative (ADR 0030) — the
+# authoritative value stays on the authenticated WSS handshake.
 
 # Canonical sync-direction vocabulary, mirrored from the client SSOT
 # (``hsync_common.protocol.pairing`` + ``p2p``). The election advertisement

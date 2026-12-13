@@ -34,7 +34,7 @@ guesses the frame kind from the payload shape.
 | `relay_ok` | server → client | `RdvRelayOk` (`python/src/hsync_rendezvous/protocol.py::RdvRelayOk`) | `relay_id` |
 | `relay_error` | server → client | `RdvRelayError` (`python/src/hsync_rendezvous/protocol.py::RdvRelayError`) | `error`, `retry_after?` |
 
-`capacity` (domain `0..32`, default `0`; `CAPACITY_MAX` at `python/src/hsync_rendezvous/protocol.py::CAPACITY_MAX`) is the
+`capacity` (domain `0..32`, default `0`; `CAPACITY_MAX` imported from `hsync_common/protocol/rendezvous.py::CAPACITY_MAX` and re-exported by `python/src/hsync_rendezvous/protocol.py`) is the
 **advisory service-capacity hint**: the number of concurrent peer-download reads the
 peer declares it can serve (`0` = not a seeder). The handler copies it from
 `register` onto the record and relays it in every `query` peer, but it is **not
@@ -97,7 +97,7 @@ excluded from the union: they are never validated on the input path.
 | `BucketToken` | `protocol.py` | 64 lowercase hex characters (grammar `_BUCKET_TOKEN_RE`, `BUCKET_TOKEN_LEN`) — enforced as a wire-model validator (decision #46), so a token outside the key-derivation domain is an invalid frame, not a failed-token attempt |
 | `BUCKET_TOKEN_LEN` | `protocol.py` | 64 (lowercase hex = `hex(32 bytes)`), derived as `HMAC-SHA256(key, "rdv/1" || bucket)[:32]` |
 | `BucketProto` | `protocol.py` | `Literal["tcp", "udp"]` |
-| `CAPACITY_MAX` | `protocol.py` | 32 — upper bound of the advisory `capacity` hint (`0` = not a seeder); mirrors `serve_slots` |
+| `CAPACITY_MAX` | `hsync_common/protocol/rendezvous.py` (re-exported by `protocol.py`) | 32 — upper bound of the advisory `capacity` hint (`0` = not a seeder); mirrors `serve_slots` |
 | `CONNECTED_MAX` | `protocol.py` | `2^53` — upper bound of the advisory `connected` count (inside the exactly-representable integer range of a JSON number) |
 | `EPOCH_MAX` | `protocol.py` | `2^53` — upper bound of the leadership term `epoch` (a Lamport counter, never a timestamp) |
 | `RDV_DEFAULT_PORT` | imported from `hsync_common.constants` (rendezvous `cli.py` default; client bare-host default) | `443` — default UDP listener port (spec §Transport); single SSOT shared with `hsync-client` |
