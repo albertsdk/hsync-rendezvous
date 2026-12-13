@@ -12,9 +12,10 @@ from unittest.mock import patch
 import pytest
 from pydantic import SecretStr
 
-from hsync_rendezvous import handler as handler_mod
+from hsync_rendezvous import handler_policy
 from hsync_rendezvous.handler import RendezvousConfigError, RendezvousHandler
 from hsync_rendezvous.tokens import derive_bucket_token
+from hsync_rendezvous.wire import peer_fragment
 
 CID = "A1b2C3d4E5f6G7h8I9j0K"
 CID2 = "abcdefghijklmnopqrstu"
@@ -52,13 +53,13 @@ def test_open_bucket_still_runs_the_constant_time_compare(monkeypatch):
     """The open path performs the same compare, so timing does not reveal gating."""
     h = make_handler()
     calls: list[int] = []
-    real = handler_mod.constant_time_equals
+    real = handler_policy.constant_time_equals
 
     def spy(left: bytes, right: bytes) -> bool:
         calls.append(1)
         return real(left, right)
 
-    monkeypatch.setattr(handler_mod, "constant_time_equals", spy)
+    monkeypatch.setattr(handler_policy, "constant_time_equals", spy)
     assert h._authorize("open-bucket", None, "203.0.113.7") == "ok"
     assert len(calls) == 1
 
@@ -516,6 +517,33 @@ def test_private_node_refuses_unkeyed_bucket_like_a_wrong_token() -> None:
         assert response["error"] == "token_required"
         assert response["peers"] == []
         assert response["count"] == 0
+
+
+@pytest.mark.parametrize("frame_type", ["relay_connect", "relay_listen"])
+def test_relay_failures_charge_the_failed_token_budget(frame_type: str) -> None:
+    """All relay frame kinds share the per-IP failed-token budget."""
+    from hsync_rendezvous.handler import BAD_TOKEN_IP_LIMIT
+
+    h = make_handler(private=True, keys={"shared": "kshared"})
+    for index in range(BAD_TOKEN_IP_LIMIT):
+        frame: dict[str, object] = {
+            "protocol_version": "rdv/1",
+            "type": frame_type,
+            "cid": CID,
+            "bucket": f"bucket-{index}",
+        }
+        if frame_type == "relay_connect":
+            frame["target_cid"] = CID2
+        reply = send(
+            h,
+            frame,
+            peer_ip="203.0.113.50",
+            peer_port=54321,
+        )
+        assert decoded(reply)["error"] == "token_required"
+
+    assert h._authorize("shared", None, "203.0.113.50") == "rate_limited"
+    assert h.stats.limit_hits["bad_token_ip"] > 0
 
 
 def test_private_node_failed_token_budget_still_applies() -> None:
@@ -1152,21 +1180,19 @@ def test_peer_record_keeps_endpoints_compact_and_caches_wire_bytes() -> None:
     """Records store primitive endpoints and cache the serialized wire fragment.
 
     Memory invariant: no pydantic ``Endpoint``/``RdvPeer`` instance is retained
-    per record (they cost ~3x the tuple); ``_to_peer`` returns the cached
+    per record (they cost ~3x the tuple); ``peer_fragment`` returns the cached
     ``bytes`` fragment unchanged on the second call (no per-query rebuild).
     """
-    from hsync_rendezvous.handler import RendezvousHandler
-
     h = make_handler()
     send(h, register_frame(), peer_ip="198.51.100.7", peer_port=54321)
     record = h.routing.get(CID, "shared", "home")
     assert record is not None
     assert record.endpoints == (("tcp", "198.51.100.7", 443),)
 
-    first = RendezvousHandler._to_peer(record)
+    first = peer_fragment(record)
     assert isinstance(first, bytes)
     assert record.wire is first
-    assert RendezvousHandler._to_peer(record) is first
+    assert peer_fragment(record) is first
 
 
 def test_register_materializes_the_wire_projection_and_refresh_rebuilds_it() -> None:

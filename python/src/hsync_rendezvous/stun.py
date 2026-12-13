@@ -16,7 +16,7 @@ Consumers: ``hsync-rendezvous`` (QUIC/UDP listener), tests.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import cast
 
 from hsync_common.stun import STUN_HEADER_BYTES
 from hsync_common.stun import binding_response as _binding_response
@@ -30,6 +30,7 @@ from hsync_rendezvous.limits import (
     STUN_RATE_PER_SECOND,
 )
 from hsync_rendezvous.ratelimit import TokenBucketLimiter
+from hsync_rendezvous.streams import Address, DatagramSender
 
 __all__ = [
     "STUN_HEADER_BYTES",
@@ -45,7 +46,7 @@ def is_binding_request(data: bytes) -> bool:
     The wire rules live in ``hsync_common.stun`` (shared with the client); this
     wrapper applies the node's own :data:`STUN_MAX_REQUEST_BYTES`.
     """
-    return _is_binding_request(data, max_request_bytes=STUN_MAX_REQUEST_BYTES)
+    return bool(_is_binding_request(data, max_request_bytes=STUN_MAX_REQUEST_BYTES))
 
 
 def build_binding_response(data: bytes, host: str, port: int) -> bytes | None:
@@ -54,7 +55,10 @@ def build_binding_response(data: bytes, host: str, port: int) -> bytes | None:
     ``host``/``port`` are the datagram's source endpoint: the answer is the
     peer's server-reflexive view of its own socket.
     """
-    return _binding_response(data, host, port, max_request_bytes=STUN_MAX_REQUEST_BYTES)
+    return cast(
+        bytes | None,
+        _binding_response(data, host, port, max_request_bytes=STUN_MAX_REQUEST_BYTES),
+    )
 
 
 class StunResponder:
@@ -78,7 +82,7 @@ class StunResponder:
         self.answered = 0
         self.dropped = 0
 
-    def handle(self, data: bytes, addr: Any, transport: Any) -> bool:
+    def handle(self, data: bytes, addr: Address, transport: DatagramSender | None) -> bool:
         """Answer a binding request; return whether the datagram was STUN."""
         if not is_binding_request(data):
             return False

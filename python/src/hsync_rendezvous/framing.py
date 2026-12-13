@@ -9,7 +9,8 @@ framing logic must never drift between the two paths.
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+
+from hsync_rendezvous.streams import ByteReader
 
 __all__ = ["FrameTooLarge", "read_ndjson"]
 
@@ -21,7 +22,7 @@ class FrameTooLarge(Exception):
 
 
 async def read_ndjson(
-    reader: Any,
+    reader: ByteReader,
     pending: bytearray,
     *,
     max_bytes: int,

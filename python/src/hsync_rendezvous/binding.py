@@ -10,16 +10,19 @@ from __future__ import annotations
 import errno
 import os
 from collections.abc import Sequence
-from typing import Any
+
+from aioquic.asyncio.server import QuicServer
 
 from hsync_rendezvous.diagnostics import warn_event
 from hsync_rendezvous.guard import ConnectionGuard
 from hsync_rendezvous.handler import RendezvousHandler
 from hsync_rendezvous.identity import NodeIdentity
 from hsync_rendezvous.server import start_servers, start_tcp_servers
+from hsync_rendezvous.tcp import TcpListener
 
 __all__ = [
     "BindError",
+    "BoundServer",
     "ReadyFileError",
     "bind_error",
     "bind_error_message",
@@ -27,6 +30,9 @@ __all__ = [
     "ready_file_error_message",
     "warn_bind_failures",
 ]
+
+# Either transport listener has the same close() surface for the orchestrator.
+type BoundServer = QuicServer | TcpListener
 
 
 class BindError(Exception):
@@ -113,7 +119,7 @@ async def bind_transport(
     what: str,
     bind_advice: str,
     stun: bool = True,
-) -> tuple[list[Any], list[int], NodeIdentity | None, BindError | None]:
+) -> tuple[list[BoundServer], list[int], NodeIdentity | None, BindError | None]:
     """Bind one transport's listeners, best-effort (shared UDP/TCP startup shape).
 
     Returns the newly-bound servers, their real bound ports, the TLS identity the
@@ -125,7 +131,7 @@ async def bind_transport(
     """
     try:
         if proto == "udp":
-            new_servers, new_ports, resolved_identity, failures = await start_servers(
+            udp_servers, new_ports, resolved_identity, failures = await start_servers(
                 host,
                 ports,
                 handler,
@@ -134,14 +140,18 @@ async def bind_transport(
                 connection_guard=connection_guard,
                 stun=stun,
             )
+            new_servers: list[BoundServer] = []
+            new_servers.extend(udp_servers)
         else:
-            new_servers, new_ports, resolved_identity, failures = await start_tcp_servers(
+            tcp_servers, new_ports, resolved_identity, failures = await start_tcp_servers(
                 host,
                 ports,
                 handler,
                 identity=identity,
                 connection_guard=connection_guard,
             )
+            new_servers = []
+            new_servers.extend(tcp_servers)
     except OSError as exc:
         return (
             [],

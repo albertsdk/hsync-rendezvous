@@ -50,7 +50,7 @@ def _memfd(payload: bytes) -> int | None:
     except OSError:
         os.close(fd)
         return None
-    return fd
+    return int(fd)
 
 
 def _load_cert_chain_from_memory(context: ssl.SSLContext, payload: bytes) -> None:

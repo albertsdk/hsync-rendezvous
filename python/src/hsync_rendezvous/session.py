@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from typing import Any
 
 from hsync_rendezvous.diagnostics import debug_enabled, debug_event, error_event
 from hsync_rendezvous.framing import FrameTooLarge, read_ndjson
@@ -18,6 +17,7 @@ from hsync_rendezvous.handler import RendezvousHandler
 from hsync_rendezvous.limits import MAX_FRAME_BYTES
 from hsync_rendezvous.protocol import BucketProto
 from hsync_rendezvous.relay import PrefixedReader, RelayHandoff
+from hsync_rendezvous.streams import AdmissionHandle, ByteReader, ByteWriter
 
 __all__ = ["serve_rdv_session"]
 
@@ -25,13 +25,13 @@ __all__ = ["serve_rdv_session"]
 async def serve_rdv_session(
     *,
     handler: RendezvousHandler,
-    reader: Any,
-    writer: Any,
+    reader: ByteReader,
+    writer: ByteWriter,
     peer_ip: str,
     peer_port: int,
     proto: BucketProto,
     idle_timeout: float | None = None,
-    admission: Any | None = None,
+    admission: AdmissionHandle | None = None,
     on_relay_handoff: Callable[[], None] | None = None,
 ) -> None:
     """Run one ``rdv/1`` request loop over a byte stream.
@@ -60,7 +60,7 @@ async def serve_rdv_session(
                 # them. ``pending`` may already hold the first opaque bytes.
                 if on_relay_handoff is not None:
                     on_relay_handoff()
-                stream_reader: Any = reader
+                stream_reader: ByteReader = reader
                 if pending:
                     stream_reader = PrefixedReader(bytes(pending), reader)
                     pending.clear()

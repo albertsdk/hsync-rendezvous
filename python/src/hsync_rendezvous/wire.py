@@ -28,7 +28,7 @@ __all__ = [
 ]
 
 # Pre-encoded once: the response envelope embeds it on every reply.
-_PROTOCOL_VERSION_BYTES = PROTOCOL_VERSION_RDV.encode("ascii")
+_PROTOCOL_VERSION_BYTES: bytes = PROTOCOL_VERSION_RDV.encode("ascii")
 
 
 def response_bytes(

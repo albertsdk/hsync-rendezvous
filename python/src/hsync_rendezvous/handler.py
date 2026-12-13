@@ -1,13 +1,12 @@
 """``rdv/1`` request handling — pure logic, no network transport.
 
-``RendezvousHandler`` is the transport-agnostic core of the rendezvous node: it owns
-the in-memory routing table, the token-authorization policy (constant-time token
-check for the buckets the operator declares protected, or for **every** bucket
-when the node runs in node-wide private mode), the per-IP/per-bucket rate
-limiters and the STUN-echo reply builder. It receives the raw frame bytes,
-validates them in a single pass and
-returns the serialized JSON reply (or ``None`` to drop); the QUIC layer
-(``server.py``) only does framing and writes the reply back.
+``RendezvousHandler`` is the transport-agnostic request state machine: it owns
+the in-memory routing table, the register/refresh/query/leave/relay pipeline and
+the STUN-echo reply builder. The token policy and every per-IP/per-bucket budget
+live in :mod:`hsync_rendezvous.handler_policy`; the handler only composes them
+and serializes the outcome. It receives raw frame bytes, validates them in a
+single pass and returns the serialized JSON reply (or ``None`` to drop); the
+QUIC/TCP layers only do framing and write the reply back.
 
 No-log invariant: nothing in this module ever opens a file for writing.
 """
@@ -22,8 +21,27 @@ from hsync_common.time_utils import to_iso_seconds
 from pydantic import SecretStr, ValidationError
 
 from hsync_rendezvous.diagnostics import debug_enabled, debug_event, debug_log
+from hsync_rendezvous.handler_policy import (
+    BAD_TOKEN_IP_LIMIT,
+    OP_IP_BURST,
+    OP_IP_RATE_PER_SECOND,
+    PARSE_IP_BURST,
+    PARSE_IP_LIMIT,
+    QUERY_IP_BURST,
+    QUERY_IP_LIMIT,
+    QUERY_PAIR_BURST,
+    QUERY_PAIR_LIMIT,
+    REGISTER_PAIR_BURST,
+    REGISTER_PAIR_LIMIT,
+    RELAY_CONNECT_BURST,
+    RELAY_CONNECT_LIMIT,
+    RELAY_LISTEN_BURST,
+    RELAY_LISTEN_LIMIT,
+    WINDOW_SECONDS,
+    AuthorizationPolicy,
+    RequestRateLimits,
+)
 from hsync_rendezvous.protocol import (
-    BUCKET_TOKEN_LEN,
     MAX_RESPONSE_BYTES,
     RDV_FRAME_ADAPTER,
     BucketProto,
@@ -44,53 +62,29 @@ from hsync_rendezvous.relay_wire import error_frame
 from hsync_rendezvous.resources import ResourceLimits
 from hsync_rendezvous.routing import DEFAULT_TTL, PeerRecord, RoutingTable
 from hsync_rendezvous.stats import DropReason, LimitName, NodeStats
-from hsync_rendezvous.tokens import (
-    constant_time_equals,
-    derive_bucket_token,
-    is_valid_bucket_token,
-)
+from hsync_rendezvous.tokens import derive_bucket_token
 from hsync_rendezvous.wire import ack_bytes, peer_fragment, response_bytes
 
 __all__ = [
+    "BAD_TOKEN_IP_LIMIT",
+    "OP_IP_BURST",
+    "OP_IP_RATE_PER_SECOND",
+    "PARSE_IP_BURST",
+    "PARSE_IP_LIMIT",
+    "QUERY_IP_BURST",
+    "QUERY_IP_LIMIT",
+    "QUERY_PAIR_BURST",
+    "QUERY_PAIR_LIMIT",
+    "REGISTER_PAIR_BURST",
+    "REGISTER_PAIR_LIMIT",
+    "RELAY_CONNECT_BURST",
+    "RELAY_CONNECT_LIMIT",
+    "RELAY_LISTEN_BURST",
+    "RELAY_LISTEN_LIMIT",
+    "WINDOW_SECONDS",
     "RendezvousConfigError",
     "RendezvousHandler",
 ]
-
-# Token authorization / spec rate limits (in-memory token buckets). Budgets are
-# per minute over ``WINDOW_SECONDS`` unless stated otherwise. Sizing rules (§Auth
-# of the spec):
-#   * a client opens one connection per exchange, so the per-IP admission never
-#     exceeds the transport guard (``limits.HANDSHAKE_*``);
-#   * a source's query budget stays inside the egress it may pin — 5 query/s is
-#     ~160 KiB/s at the ``MAX_RESPONSE_BYTES`` worst case;
-#   * a bucket may spend at most half of its source's aggregate budget, so one
-#     group cannot starve the other groups behind the same NAT;
-#   * a burst covers a simultaneous start of a whole NAT umbrella, while the
-#     sustained rate stays the per-source anti-abuse ceiling;
-#   * a per-(IP, bucket) budget always serves the fastest cadence a client may
-#     configure, so a correctly configured client is never refused.
-OP_IP_RATE_PER_SECOND = 20.0  # per-IP admission over every valid frame
-OP_IP_BURST = 400
-QUERY_PAIR_LIMIT = 150  # query per (IP, bucket)
-QUERY_PAIR_BURST = 160
-QUERY_IP_LIMIT = 300  # query per IP across every bucket (anti-enumeration)
-QUERY_IP_BURST = 320
-REGISTER_PAIR_LIMIT = 120  # register/refresh per (IP, bucket)
-REGISTER_PAIR_BURST = 80
-RELAY_CONNECT_LIMIT = 60  # relay_connect per (IP, bucket)
-RELAY_CONNECT_BURST = 40
-RELAY_LISTEN_LIMIT = 20  # relay_listen per (IP, bucket): reconnect churn only
-RELAY_LISTEN_BURST = 10
-BAD_TOKEN_IP_LIMIT = 60  # failed-token attempts per IP
-# Malformed/unknown frames: own budget per IP (rationale in _parse_frame); it also
-# gates the parser, so an IP that exhausts it is dropped before parsing.
-PARSE_IP_LIMIT = 240  # invalid frames per IP per minute
-PARSE_IP_BURST = 240
-WINDOW_SECONDS = 60.0
-
-# Fallback token compared against when a bucket has no provisioned key, so the
-# authorization path costs the same whether or not the bucket is provisioned.
-_DUMMY_TOKEN = "0" * BUCKET_TOKEN_LEN
 
 # Internal authorization outcome used by register/refresh/query.
 _AuthResult = Literal["ok", "token_required", "rate_limited"]
@@ -171,30 +165,22 @@ class RendezvousHandler:
         # ``None`` sentinel forces the first handle() to sweep; a 0.0 seed would
         # skip the first sweep when monotonic() < prune_interval (recent boot).
         self._last_prune: float | None = None
-        # Benchmark/test seam: disable every token bucket so measured ops stay
-        # on the unthrottled fast path (--no-rate-limit).
-        self._enforce_rate_limits = enforce_rate_limits
-
-        self._protected: set[str] = set(protected_buckets)
-        # Node-wide policy: with private mode every bucket is token-gated, so
-        # every bucket the operator provisions a key for is authorized (the protected-bucket
-        # rule applied to the whole node instead of to a declared subset).
-        self._private = private
+        protected = set(protected_buckets)
         keys = dict(group_keys or {})
         # Derive the expected per-bucket token once at startup: HMAC-SHA256(key,
         # "rdv/1" || bucket)[:32], hex. The key itself never enters any record.
-        self._tokens: dict[str, str] = {
+        tokens: dict[str, str] = {
             bucket: derive_bucket_token(key.get_secret_value().encode("utf-8"), bucket)
             for bucket, key in keys.items()
         }
-        missing = self._protected - self._tokens.keys()
+        missing = protected - tokens.keys()
         if missing:
             names = ", ".join(sorted(missing))
             raise RendezvousConfigError(
                 f"protected bucket(s) without a group key: {names} "
                 "(provide the key via HSYNC_RENDEZVOUS_KEYS_FD / --keys-fd)"
             )
-        if self._private and not self._tokens:
+        if private and not tokens:
             # Fail fast instead of serving a node that refuses every frame:
             # private mode is only meaningful with at least one group key.
             raise RendezvousConfigError(
@@ -203,22 +189,17 @@ class RendezvousHandler:
                 "HSYNC_RENDEZVOUS_KEYS_FD / --keys-fd)"
             )
 
-        max_keys = self.limits.max_limiter_keys
-
-        def limiter(burst: float, limit: float, window: float) -> TokenBucketLimiter:
-            return TokenBucketLimiter(burst, limit, window, max_keys=max_keys)
-
-        # Every limiter is bounded in both key population and rate; each one is
-        # keyed by source IP (or (IP, bucket)), never by a shared bucket alone,
-        # so a single abusive source cannot exhaust a global budget.
-        self._ops_ip = limiter(OP_IP_BURST, OP_IP_RATE_PER_SECOND, 1.0)
-        self._query_pair = limiter(QUERY_PAIR_BURST, QUERY_PAIR_LIMIT, WINDOW_SECONDS)
-        self._query_ip = limiter(QUERY_IP_BURST, QUERY_IP_LIMIT, WINDOW_SECONDS)
-        self._register_pair = limiter(REGISTER_PAIR_BURST, REGISTER_PAIR_LIMIT, WINDOW_SECONDS)
-        self._bad_token_ip = limiter(BAD_TOKEN_IP_LIMIT, BAD_TOKEN_IP_LIMIT, WINDOW_SECONDS)
-        self._bad_parse_ip = limiter(PARSE_IP_BURST, PARSE_IP_LIMIT, WINDOW_SECONDS)
-        self._relay_connect_pair = limiter(RELAY_CONNECT_BURST, RELAY_CONNECT_LIMIT, WINDOW_SECONDS)
-        self._relay_listen_pair = limiter(RELAY_LISTEN_BURST, RELAY_LISTEN_LIMIT, WINDOW_SECONDS)
+        # The two pre-mutation policies are independent of the routing table:
+        # one owns the token decision, the other every per-IP/permutation budget.
+        self.auth = AuthorizationPolicy(
+            private=private,
+            protected_buckets=protected,
+            tokens=tokens,
+        )
+        self.rate_limits = RequestRateLimits(
+            max_keys=self.limits.max_limiter_keys,
+            enforce=enforce_rate_limits,
+        )
         # The relay is on by default: only a node started with ``--no-relay``
         # answers every relay frame with ``relay_unavailable`` and creates no
         # relay state.
@@ -238,12 +219,12 @@ class RendezvousHandler:
         debug_event(
             "handler ready",
             ttl=int(self.ttl),
-            private=self._private,
-            protected_buckets=len(self._protected),
-            group_keys=len(self._tokens),
-            rate_limits=self._enforce_rate_limits,
+            private=self.auth.private,
+            protected_buckets=len(self.auth.protected),
+            group_keys=len(tokens),
+            rate_limits=self.rate_limits.enforce,
             max_peer_records=self.limits.max_peer_records,
-            max_limiter_keys=max_keys,
+            max_limiter_keys=self.limits.max_limiter_keys,
             relay=relay_enabled,
             max_relay_sessions=self.limits.max_relay_sessions,
         )
@@ -265,10 +246,6 @@ class RendezvousHandler:
         if last is None or now - last >= _PRUNE_INTERVAL_SECONDS:
             self.prune(now, max_remove=REQUEST_PATH_PRUNE_BUDGET)
             self._last_prune = now
-
-    def _limit_ok(self, limiter: TokenBucketLimiter, key: str) -> bool:
-        """Consume one token, or always admit when rate limits are disabled."""
-        return not self._enforce_rate_limits or limiter.allow(key)
 
     def note_drop(self, reason: DropReason) -> None:
         """Count one frame dropped without a reply.
@@ -301,7 +278,7 @@ class RendezvousHandler:
         # Admission is charged only for VALID frames (malformed/unknown frames
         # stay silently dropped and are bounded by their own budget).
         refused = self._charge_or_refuse(
-            self._ops_ip,
+            self.rate_limits.ops_ip,
             peer_ip,
             name="ops_ip",
             peer=f"{peer_ip}:{peer_port}",
@@ -340,7 +317,7 @@ class RendezvousHandler:
         unaffected; only an IP that actually flooded invalid frames is gated
         wholesale (the documented anti-abuse trade-off).
         """
-        if self._enforce_rate_limits and not self._bad_parse_ip.has_tokens(peer_ip):
+        if not self.rate_limits.parse_allowed(peer_ip):
             self.stats.limit_hit("parse_ip")
             self.note_drop("pre_parse_gate")
             if debug_enabled():
@@ -355,8 +332,7 @@ class RendezvousHandler:
             # silent no-op (no oracle) and invalid frames never drain the
             # VALID-frame per-IP admission.
             self.note_drop("invalid_frame")
-            if self._enforce_rate_limits:
-                self._bad_parse_ip.allow(peer_ip)
+            self.rate_limits.charge_parse(peer_ip)
             if debug_enabled():
                 debug_event("drop invalid-frame", peer=f"{peer_ip}:{peer_port}", bytes=len(raw))
             return None
@@ -410,12 +386,16 @@ class RendezvousHandler:
         # requires ownership of the rendezvous record it opens a relay in (a
         # third party cannot make the node accept a session the record owner
         # never offered).
-        if self._enforce_rate_limits:
+        if self.rate_limits.enforce:
             listen = isinstance(model, RdvRelayListen)
-            limiter = self._relay_listen_pair if listen else self._relay_connect_pair
+            limiter = (
+                self.rate_limits.relay_listen_pair
+                if listen
+                else self.rate_limits.relay_connect_pair
+            )
             refused = self._charge_or_refuse(
                 limiter,
-                f"{peer_ip}|{model.bucket}",
+                self.rate_limits.pair_key(peer_ip, model.bucket),
                 name="relay_listen_pair" if listen else "relay_connect_pair",
                 cid=model.cid,
                 bucket=model.bucket,
@@ -446,15 +426,7 @@ class RendezvousHandler:
             # Background sweep only: also bound the rate-limiter state. Evicting
             # fully-refilled buckets is behaviour-identical to keeping them, and
             # keeping this off the request path avoids adding latency to a frame.
-            for limiter in (
-                self._ops_ip,
-                self._query_pair,
-                self._query_ip,
-                self._register_pair,
-                self._bad_token_ip,
-                self._bad_parse_ip,
-            ):
-                limiter.evict_stale()
+            self.rate_limits.evict_stale()
             # Keep the request-side gating in sync so handle() does not
             # redundantly re-sweep right after this one.
             self._last_prune = time.monotonic()
@@ -474,7 +446,7 @@ class RendezvousHandler:
     ) -> bytes | None:
         refused = self._admit(
             "register",
-            self._register_pair,
+            self.rate_limits.register_pair,
             model.bucket,
             model.bucket_token,
             peer_ip,
@@ -540,7 +512,7 @@ class RendezvousHandler:
     ) -> bytes | None:
         refused = self._admit(
             "refresh",
-            self._register_pair,
+            self.rate_limits.register_pair,
             model.bucket,
             model.bucket_token,
             peer_ip,
@@ -611,7 +583,7 @@ class RendezvousHandler:
         record = self.routing.get(cid, bucket, group)
         if record is None or record.ip == peer_ip:
             return True
-        return self._private or bucket in self._protected
+        return self.auth.gates(bucket)
 
     def _leave(self, model: RdvLeave, peer_ip: str) -> None:
         """Remove the record; unauthorized departures are silently ignored.
@@ -633,7 +605,7 @@ class RendezvousHandler:
         ``leave``, so every refusal stays a silent drop.
         """
         source_ip: str | None
-        if self._private:
+        if self.auth.private:
             if self._authorize(model.bucket, model.bucket_token, peer_ip) != "ok":
                 if debug_enabled():
                     debug_event("leave refused", cid=model.cid, bucket=model.bucket, peer=peer_ip)
@@ -644,7 +616,7 @@ class RendezvousHandler:
             # peer registered from, so a foreign (cid, bucket) cannot evict it.
             source_ip = peer_ip
         elif (
-            model.bucket in self._protected
+            model.bucket in self.auth.protected
             and self._authorize(model.bucket, model.bucket_token, peer_ip) == "ok"
         ):
             source_ip = None
@@ -664,10 +636,10 @@ class RendezvousHandler:
     def _query(self, model: RdvQuery, peer_ip: str) -> bytes:
         # With limits disabled both charges are no-ops (and the pair key is
         # never needed), so the whole block is skipped on that seam.
-        if self._enforce_rate_limits:
-            pair_key = f"{peer_ip}|{model.bucket}"
+        if self.rate_limits.enforce:
+            pair_key = self.rate_limits.pair_key(peer_ip, model.bucket)
             refused = self._charge_or_refuse(
-                self._query_pair,
+                self.rate_limits.query_pair,
                 pair_key,
                 name="query_pair",
                 bucket=model.bucket,
@@ -678,7 +650,7 @@ class RendezvousHandler:
             # Aggregate per-IP cap across every bucket: one source cannot sweep
             # the bucket namespace to enumerate the peer population.
             refused = self._charge_or_refuse(
-                self._query_ip,
+                self.rate_limits.query_ip,
                 peer_ip,
                 name="query_ip",
                 bucket=model.bucket,
@@ -693,11 +665,10 @@ class RendezvousHandler:
             return refused
 
         records = self.routing.sample(model.bucket, model.group, model.limit)
-        # The fragment is already materialized by register/refresh; the
-        # module-level serializer is bound directly (``_to_peer`` is a thin
-        # wrapper): one Python call less per relayed peer. The debug-only cid
-        # list is derived from the first ``len(peers)`` records instead of a
-        # parallel list the hot path never reads.
+        # The fragment is already materialized by register/refresh, so the query
+        # path reuses each record's cached bytes instead of rebuilding the model.
+        # The debug-only cid list is derived from the first ``len(peers)`` records
+        # instead of a parallel list the hot path never reads.
         budget = MAX_RESPONSE_BYTES - _ENVELOPE_RESERVE_BYTES
         peers: list[bytes] = []
         for record in records:
@@ -731,22 +702,11 @@ class RendezvousHandler:
         time on the same 64-byte shapes whether or not the bucket has a key, so
         timing does not reveal the provisioned set either.
         """
-        # Always run the same constant-time comparison, even for an open bucket:
-        # otherwise the presence/absence of the compare itself reveals whether a
-        # bucket is token-gated (the refusal text is already uniform).
-        gated = self._private or bucket in self._protected
-        expected = self._tokens.get(bucket)
-        provided_valid = token is not None and is_valid_bucket_token(token)
-        candidate = token if provided_valid and token is not None else _DUMMY_TOKEN
-        reference = expected if expected is not None else _DUMMY_TOKEN
-        matched = constant_time_equals(reference.encode("ascii"), candidate.encode("ascii"))
-        if not gated:
-            return "ok"
-        if expected is not None and provided_valid and matched:
+        if self.auth.authorize(bucket, token):
             return "ok"
         # Failed authorization: same uniform answer, same per-IP budget. On a
         # private node a bucket with no key loaded lands here as well.
-        if not self._enforce_rate_limits or self._bad_token_ip.allow(peer_ip):
+        if self.rate_limits.allow_bad_token(peer_ip):
             return "token_required"
         self.stats.limit_hit("bad_token_ip")
         return "rate_limited"
@@ -798,8 +758,8 @@ class RendezvousHandler:
         """
         # When rate limits are disabled every ``_charge_or_refuse`` is a no-op,
         # so the (IP, bucket) key string is not built either.
-        if self._enforce_rate_limits:
-            pair_key = f"{peer_ip}|{bucket}"
+        if self.rate_limits.enforce:
+            pair_key = self.rate_limits.pair_key(peer_ip, bucket)
             refused = self._charge_or_refuse(
                 limiter,
                 pair_key,
@@ -833,7 +793,7 @@ class RendezvousHandler:
         ``hsync_rendezvous_limit_hits_total`` cannot either. ``refusal`` overrides
         the uniform ``response`` refusal with the relay's ``relay_error`` line.
         """
-        if self._limit_ok(limiter, key):
+        if self.rate_limits.limit_ok(limiter, key):
             return None
         self.stats.limit_hit(name)
         if debug_enabled():
@@ -844,7 +804,7 @@ class RendezvousHandler:
 
     def _refusal(self, error: Literal["token_required", "rate_limited"], peer_ip: str) -> bytes:
         if error == "rate_limited":
-            return self._rate_limited(self._bad_token_ip, peer_ip)
+            return self._rate_limited_peer(peer_ip)
         return self._response(peers=[], error=error, retry_after=None)
 
     def _rate_limited(self, limiter: TokenBucketLimiter, key: str) -> bytes:
@@ -852,6 +812,13 @@ class RendezvousHandler:
             peers=[],
             error="rate_limited",
             retry_after=limiter.retry_after(key),
+        )
+
+    def _rate_limited_peer(self, peer_ip: str) -> bytes:
+        return self._response(
+            peers=[],
+            error="rate_limited",
+            retry_after=self.rate_limits.bad_token_retry_after(peer_ip),
         )
 
     def _response(
@@ -882,8 +849,3 @@ class RendezvousHandler:
             proto=proto,
             server_time=_utc_now_z(),
         )
-
-    @staticmethod
-    def _to_peer(record: PeerRecord) -> bytes:
-        """Relay one peer's candidate endpoints (serialization in ``wire.py``)."""
-        return peer_fragment(record)

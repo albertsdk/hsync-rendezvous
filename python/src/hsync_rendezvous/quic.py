@@ -17,6 +17,7 @@ from typing import Any
 from aioquic.asyncio.protocol import QuicConnectionProtocol
 from aioquic.asyncio.server import QuicServer
 from aioquic.quic.configuration import QuicConfiguration
+from aioquic.quic.connection import QuicConnection
 from aioquic.quic.events import ConnectionTerminated, QuicEvent
 from hsync_common.protocol.rendezvous import RDV_ALPN, RDV_IDLE_TIMEOUT
 
@@ -31,6 +32,7 @@ from hsync_rendezvous.limits import (
     MAX_STREAM_DATA_BYTES,
 )
 from hsync_rendezvous.session import serve_rdv_session
+from hsync_rendezvous.streams import Address, ByteReader, ByteWriter
 from hsync_rendezvous.stun import StunResponder
 
 __all__ = [
@@ -77,8 +79,8 @@ class RendezvousQuicProtocol(QuicConnectionProtocol):
 
     def __init__(
         self,
-        quic: Any,
-        stream_handler: Callable[[Any, Any], Any] | None = None,
+        quic: QuicConnection,
+        stream_handler: Callable[[asyncio.StreamReader, asyncio.StreamWriter], None] | None = None,
         guard: ConnectionGuard | None = None,
     ) -> None:
         super().__init__(quic, stream_handler)
@@ -100,7 +102,7 @@ class RendezvousQuicProtocol(QuicConnectionProtocol):
         # bare callback (aioquic does not await the stream handler itself).
         self._stream_handler = self._spawn_stream
 
-    def datagram_received(self, data: bytes | str, addr: Any) -> None:
+    def datagram_received(self, data: bytes | str, addr: Address) -> None:
         peer_ip = str(addr[0])
         first = self.peer_addr is None
         # Transport admission happens BEFORE any handshake work: a refused IP
@@ -119,7 +121,7 @@ class RendezvousQuicProtocol(QuicConnectionProtocol):
             self.peer_addr = (peer_ip, int(addr[1]))
         super().datagram_received(data, addr)
 
-    def _refuse_unadmitted(self, data: bytes, addr: Any) -> None:
+    def _refuse_unadmitted(self, data: bytes, addr: Address) -> None:
         """Reject an unadmitted connection without running any handshake work.
 
         aioquic registers a connection's QUIC network path only while processing
@@ -150,7 +152,7 @@ class RendezvousQuicProtocol(QuicConnectionProtocol):
         """Observed source endpoint, or a placeholder before the first datagram."""
         return self.peer_addr if self.peer_addr is not None else ("0.0.0.0", 0)
 
-    def _spawn_stream(self, reader: Any, writer: Any) -> None:
+    def _spawn_stream(self, reader: ByteReader, writer: ByteWriter) -> None:
         peer = self._observed_peer()
         rendezvous_streams = max(0, len(self._stream_tasks) - self._relay_streams)
         if (
@@ -170,7 +172,7 @@ class RendezvousQuicProtocol(QuicConnectionProtocol):
         self._stream_tasks.add(task)
         task.add_done_callback(self._stream_tasks.discard)
 
-    async def _serve_stream(self, reader: Any, writer: Any) -> None:
+    async def _serve_stream(self, reader: ByteReader, writer: ByteWriter) -> None:
         peer_ip, peer_port = self._observed_peer()
         relay_stream = False
 
@@ -199,7 +201,7 @@ class RendezvousQuicProtocol(QuicConnectionProtocol):
 
 def protocol_factory(
     handler: RendezvousHandler, guard: ConnectionGuard | None = None
-) -> Callable[[Any, Any], Any]:
+) -> Callable[[QuicConnection, Any], RendezvousQuicProtocol]:
     """Build the aioquic ``create_protocol`` callable for one shared handler.
 
     aioquic instantiates one protocol object per QUIC connection; the closure
@@ -207,7 +209,10 @@ def protocol_factory(
     to each instance.
     """
 
-    def _create(quic: Any, stream_handler: Any = None) -> RendezvousQuicProtocol:
+    def _create(
+        quic: QuicConnection,
+        stream_handler: Callable[[asyncio.StreamReader, asyncio.StreamWriter], None] | None = None,
+    ) -> RendezvousQuicProtocol:
         protocol = RendezvousQuicProtocol(quic, stream_handler, guard)
         protocol.boot_handler = handler
         return protocol
@@ -229,7 +234,7 @@ class RendezvousQuicServer(QuicServer):
         self,
         *,
         configuration: QuicConfiguration,
-        create_protocol: Callable[[Any, Any], Any] | None = None,
+        create_protocol: Callable[[QuicConnection, Any], QuicConnectionProtocol] | None = None,
         retry: bool = False,
         stun: StunResponder | None = None,
     ) -> None:
@@ -240,7 +245,7 @@ class RendezvousQuicServer(QuicServer):
         )
         self.stun = stun
 
-    def datagram_received(self, data: bytes | str, addr: Any) -> None:
+    def datagram_received(self, data: bytes | str, addr: Address) -> None:
         stun = self.stun
         if (
             stun is not None
@@ -257,9 +262,9 @@ async def serve_quic_port(
     host: str,
     config: QuicConfiguration,
     retry: bool,
-    factory: Callable[[Any, Any], Any],
+    factory: Callable[[QuicConnection, Any], QuicConnectionProtocol],
     stun: StunResponder | None = None,
-) -> tuple[Any, int]:
+) -> tuple[RendezvousQuicServer, int]:
     """Bind one QUIC/UDP listener; returns ``(server, real_bound_port)``.
 
     Mirrors :func:`aioquic.asyncio.serve` but builds :class:`RendezvousQuicServer`,

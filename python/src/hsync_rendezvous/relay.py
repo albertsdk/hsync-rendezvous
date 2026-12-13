@@ -36,7 +36,6 @@ from __future__ import annotations
 import asyncio
 import secrets
 import time
-from typing import Any
 
 from hsync_common.ratelimit import TokenBucket
 
@@ -66,6 +65,7 @@ from hsync_rendezvous.relay_wire import ok_frame as _ok
 from hsync_rendezvous.relay_wire import refuse as _refuse
 from hsync_rendezvous.relay_wire import terminate as _line
 from hsync_rendezvous.stats import NodeStats
+from hsync_rendezvous.streams import AdmissionHandle, ByteReader, ByteWriter
 
 __all__ = [
     "RELAY_ATTACH_TIMEOUT_S",
@@ -95,7 +95,7 @@ RELAY_ID_BYTES = 16
 _CONTROL_FRAME_BYTES = 1024
 
 
-async def _write_line(writer: Any, payload: bytes) -> None:
+async def _write_line(writer: ByteWriter, payload: bytes) -> None:
     """Write one relay control line and flush it."""
     writer.write(payload)
     await writer.drain()
@@ -161,10 +161,10 @@ class RelayRegistry:
         self,
         handoff: RelayHandoff,
         *,
-        reader: Any,
-        writer: Any,
+        reader: ByteReader,
+        writer: ByteWriter,
         peer_ip: str,
-        admission: Any | None = None,
+        admission: AdmissionHandle | None = None,
     ) -> None:
         """Take over one stream for the validated relay ``handoff``.
 
@@ -194,8 +194,8 @@ class RelayRegistry:
         self,
         model: RdvRelayListen,
         *,
-        reader: Any,
-        writer: Any,
+        reader: ByteReader,
+        writer: ByteWriter,
         peer_ip: str,
     ) -> None:
         """Hold one listener's control stream open and consume its keepalives."""
@@ -246,7 +246,7 @@ class RelayRegistry:
 
     # -- requester -------------------------------------------------------------
 
-    async def _deny(self, writer: Any, error: RdvError) -> None:
+    async def _deny(self, writer: ByteWriter, error: RdvError) -> None:
         """Answer one relay refusal and count it (aggregate only, never a peer)."""
         self.stats.refusal(error)
         await _refuse(writer, error)
@@ -255,8 +255,8 @@ class RelayRegistry:
         self,
         model: RdvRelayConnect,
         *,
-        reader: Any,
-        writer: Any,
+        reader: ByteReader,
+        writer: ByteWriter,
         peer_ip: str,
     ) -> None:
         """Pair the requester with a listener, then pump until either side ends."""
@@ -315,10 +315,10 @@ class RelayRegistry:
         self,
         model: RdvRelayAttach,
         *,
-        reader: Any,
-        writer: Any,
+        reader: ByteReader,
+        writer: ByteWriter,
         peer_ip: str,
-        admission: Any | None = None,
+        admission: AdmissionHandle | None = None,
     ) -> None:
         """Hand a listener's fresh stream to the pending session it belongs to."""
         session = self._pending.get(model.relay_id)
@@ -341,9 +341,7 @@ class RelayRegistry:
         # returned here; QUIC passes no handle (attaches share the listener's one
         # connection and were never charged).
         if admission is not None:
-            exempt = getattr(admission, "exempt", None)
-            if exempt is not None:
-                exempt()
+            admission.exempt()
         session.acceptor = (reader, writer)
         session.attached.set()
         try:
@@ -355,7 +353,10 @@ class RelayRegistry:
 
     async def _pump(self, session: _Pending) -> None:
         """Forward bytes both ways until one direction ends or a bound trips."""
-        acceptor_reader, acceptor_writer = session.acceptor  # type: ignore[misc]
+        acceptor = session.acceptor
+        if acceptor is None:
+            return
+        acceptor_reader, acceptor_writer = acceptor
         debug_event("relay session open", cid=session.dialer_cid, bucket=session.bucket)
         self.stats.relay_session_opened()
         tasks = [
@@ -409,7 +410,7 @@ class RelayRegistry:
         except asyncio.CancelledError:
             return
 
-    async def _forward(self, session: _Pending, reader: Any, writer: Any) -> None:
+    async def _forward(self, session: _Pending, reader: ByteReader, writer: ByteWriter) -> None:
         """Copy one direction, enforcing the byte bounds.
 
         No per-chunk timer: ``reader.read`` returns immediately when the

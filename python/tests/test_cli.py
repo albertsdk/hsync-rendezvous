@@ -34,6 +34,7 @@ from hsync_rendezvous.cli import (
     default_identity_path,
 )
 from hsync_rendezvous.handler import RendezvousConfigError
+from hsync_rendezvous.lifecycle import restart_loop
 
 runner = CliRunner()
 
@@ -391,6 +392,66 @@ def test_ready_file_helpers_write_pid_and_remove(tmp_path) -> None:
     assert not ready.exists()
     # removing a missing file is a no-op, not an error
     _remove_ready_file(str(ready))
+
+
+def test_restart_loop_reports_and_restarts_a_failed_maintenance_task(monkeypatch) -> None:
+    """A dead maintenance loop must be visible and must resume its duty."""
+    events: list[tuple[str, dict[str, object]]] = []
+    monkeypatch.setattr(
+        "hsync_rendezvous.lifecycle.error_event",
+        lambda event, **fields: events.append((event, fields)),
+    )
+    started = asyncio.Event()
+    calls = 0
+
+    async def factory() -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("boom")
+        started.set()
+        await asyncio.Event().wait()
+
+    async def _run() -> None:
+        task = asyncio.create_task(restart_loop("prune", factory, delay=0.01))
+        await asyncio.wait_for(started.wait(), 1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(_run())
+    assert calls >= 2
+    assert ("background task stopped", {"action": "prune", "exc": "RuntimeError"}) in events
+
+
+def test_restart_loop_reports_a_normal_exit_and_keeps_the_duty_alive(monkeypatch) -> None:
+    """A loop returning unexpectedly is visible and restarted, not abandoned."""
+    events: list[tuple[str, dict[str, object]]] = []
+    monkeypatch.setattr(
+        "hsync_rendezvous.lifecycle.error_event",
+        lambda event, **fields: events.append((event, fields)),
+    )
+    started = asyncio.Event()
+    calls = 0
+
+    async def factory() -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return
+        started.set()
+        await asyncio.Event().wait()
+
+    async def _run() -> None:
+        task = asyncio.create_task(restart_loop("stats", factory, delay=0.01))
+        await asyncio.wait_for(started.wait(), 1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(_run())
+    assert calls >= 2
+    assert ("background task exited", {"action": "stats"}) in events
 
 
 def _combined(result) -> str:

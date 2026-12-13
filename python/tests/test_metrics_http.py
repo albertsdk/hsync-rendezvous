@@ -223,3 +223,55 @@ async def test_closing_the_server_stops_serving() -> None:
     await server.aclose()
     with pytest.raises(OSError):
         await asyncio.open_connection("127.0.0.1", port)
+
+
+async def test_an_unexpected_request_task_failure_is_reported(monkeypatch) -> None:
+    """A bug in the handler must reach the operator, not asyncio's default sink."""
+    events: list[tuple[str, dict[str, object]]] = []
+    monkeypatch.setattr(
+        "hsync_rendezvous.metrics.error_event",
+        lambda event, **fields: events.append((event, fields)),
+    )
+    server = MetricsServer(
+        endpoint=MetricsEndpoint(host="127.0.0.1", port=0, token=SecretStr(TOKEN)),
+        stats=NodeStats(),
+    )
+
+    async def boom() -> None:
+        raise RuntimeError("boom")
+
+    task = asyncio.create_task(boom())
+    server._tasks.add(task)
+    task.add_done_callback(server._done)
+    await asyncio.gather(task, return_exceptions=True)
+    await asyncio.sleep(0)
+
+    assert ("metrics request failed", {"exc": "RuntimeError"}) in events
+    assert task not in server._tasks
+
+
+async def test_a_cancelled_request_task_is_not_reported(monkeypatch) -> None:
+    """Shutdown cancellation is control flow, not an operator-visible failure."""
+    events: list[tuple[str, dict[str, object]]] = []
+    monkeypatch.setattr(
+        "hsync_rendezvous.metrics.error_event",
+        lambda event, **fields: events.append((event, fields)),
+    )
+    server = MetricsServer(
+        endpoint=MetricsEndpoint(host="127.0.0.1", port=0, token=SecretStr(TOKEN)),
+        stats=NodeStats(),
+    )
+
+    async def block() -> None:
+        await asyncio.Event().wait()
+
+    task = asyncio.create_task(block())
+    server._tasks.add(task)
+    task.add_done_callback(server._done)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await asyncio.sleep(0)
+
+    assert events == []
+    assert task not in server._tasks

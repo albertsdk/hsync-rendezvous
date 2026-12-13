@@ -10,9 +10,9 @@ from __future__ import annotations
 import asyncio
 import time
 from dataclasses import dataclass, field
-from typing import Any
 
 from hsync_rendezvous.protocol import RdvRelayAttach, RdvRelayConnect, RdvRelayListen
+from hsync_rendezvous.streams import ByteReader, ByteWriter
 
 __all__ = [
     "Listener",
@@ -60,7 +60,7 @@ class Listener:
     bucket: str
     group: str | None
     peer_ip: str
-    writer: Any
+    writer: ByteWriter
     sessions: int = 0
 
 
@@ -69,12 +69,12 @@ class Pending:
     listener: Listener
     dialer_cid: str
     dialer_ip: str
-    dialer_reader: Any
-    dialer_writer: Any
+    dialer_reader: ByteReader
+    dialer_writer: ByteWriter
     bucket: str
     attached: asyncio.Event = field(default_factory=asyncio.Event)
     done: asyncio.Event = field(default_factory=asyncio.Event)
-    acceptor: tuple[Any, Any] | None = None
+    acceptor: tuple[ByteReader, ByteWriter] | None = None
     bytes: int = 0
     reserved: bool = True
     # Last instant either direction forwarded an opaque chunk (idle watch).
@@ -93,14 +93,14 @@ class PrefixedReader:
 
     __slots__ = ("_buffer", "_reader")
 
-    def __init__(self, prefix: bytes, reader: Any) -> None:
+    def __init__(self, prefix: bytes, reader: ByteReader) -> None:
         self._buffer = bytearray(prefix)
         self._reader = reader
 
     async def read(self, size: int = -1) -> bytes:
         """Return buffered bytes first, then read from the wrapped stream."""
         if self._buffer:
-            if size is None or size < 0:
+            if size < 0:
                 data = bytes(self._buffer)
                 self._buffer.clear()
                 return data

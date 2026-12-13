@@ -146,7 +146,7 @@ def test_ephemeral_identity_and_config_never_write(read_only_fs: pytest.MonkeyPa
     assert identity.fingerprint
 
 
-def test_persistence_requires_a_write(read_only_fs: pytest.MonkeyPatch, tmp_path) -> None:
+def test_persistence_requires_a_write(tmp_path, read_only_fs: pytest.MonkeyPatch) -> None:
     """The persisted default is the one write the node performs (its own key+cert).
 
     Under a filesystem that refuses every write, resolving the persisted identity

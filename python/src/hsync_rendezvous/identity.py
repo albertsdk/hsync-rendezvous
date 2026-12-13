@@ -15,6 +15,7 @@ import stat
 from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
+from typing import cast
 
 from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -55,7 +56,7 @@ class NodeIdentity:
 
     @property
     def fingerprint(self) -> str:
-        return ssl_utils.compute_cert_fingerprint(self.certificate)
+        return str(ssl_utils.compute_cert_fingerprint(self.certificate))
 
     @property
     def expires_at(self) -> datetime:
@@ -92,7 +93,7 @@ def _key_matches_certificate(certificate: x509.Certificate, private_key: Private
     server and their rotation commands cannot drift on how a mismatched pair is
     detected.
     """
-    return ssl_utils.public_keys_match(certificate, private_key)
+    return bool(ssl_utils.public_keys_match(certificate, private_key))
 
 
 def make_identity(host: str = "0.0.0.0", *, public_hosts: Sequence[str] = ()) -> NodeIdentity:
@@ -154,7 +155,7 @@ def load_or_create_identity(
 
 def _san_names(certificate: x509.Certificate) -> list[str]:
     """Return the DNS and IP SANs of *certificate* (shared helper)."""
-    return ssl_utils.identity_san_names(certificate)
+    return list(ssl_utils.identity_san_names(certificate))
 
 
 def rotation_hint(path: str | Path) -> str:
@@ -239,7 +240,10 @@ def _read_identity_bytes(fd: int, identity_path: Path) -> bytes:
 def _parse_identity_bytes(data: bytes, identity_path: Path) -> tuple[x509.Certificate, PrivateKey]:
     """Parse a combined cert+key PEM payload, mapping parse errors to IdentityError."""
     try:
-        return ssl_utils.parse_identity_pem(data)
+        return cast(
+            tuple[x509.Certificate, PrivateKey],
+            ssl_utils.parse_identity_pem(data),
+        )
     except ssl_utils.IdentityPemMissingError as exc:
         raise IdentityError(
             f"identity file {identity_path} must contain a certificate and a "

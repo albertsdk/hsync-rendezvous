@@ -342,6 +342,177 @@ def test_cid_index_keeps_one_key_per_record_until_a_second_group() -> None:
     assert (CID, "shared") not in table._by_cid
 
 
+def test_group_index_keeps_one_key_until_a_second_peer() -> None:
+    """A singleton group stores the key itself; a list appears only on collision.
+
+    ``_by_group`` is the table's largest secondary index. Paying a list (plus a
+    position entry) for the common one-peer group is pure overhead; the compact
+    form must promote on the second peer and collapse again on removal.
+    """
+    other_cid = "Zz9y8Xx7Ww6Vv5Uu4Tt3Ss2R"
+    table = RoutingTable()
+    first = PeerRecord(
+        cid=CID,
+        bucket="shared",
+        group="home",
+        ip="198.51.100.7",
+        cert_fp=FP,
+        version="1.0.0",
+        endpoints=(),
+    )
+    second = PeerRecord(
+        cid=other_cid,
+        bucket="shared",
+        group="home",
+        ip="198.51.100.8",
+        cert_fp=FP,
+        version="1.0.0",
+        endpoints=(),
+    )
+
+    table.upsert(first)
+    assert isinstance(table._by_group[("shared", "home")], tuple)
+    assert table._pos == {}
+
+    table.upsert(second)
+    assert isinstance(table._by_group[("shared", "home")], list)
+    assert len(table._by_group[("shared", "home")]) == 2
+    assert table._pos[(CID, "shared", "home")] == 0
+    assert table._pos[(other_cid, "shared", "home")] == 1
+
+    assert {record.cid for record in table.sample("shared", "home", limit=10)} == {
+        CID,
+        other_cid,
+    }
+
+    table.remove(CID, "shared")
+    assert isinstance(table._by_group[("shared", "home")], tuple)
+    assert table._by_group[("shared", "home")] == (other_cid, "shared", "home")
+    assert table._pos == {}
+    assert [record.cid for record in table.sample("shared", "home", limit=10)] == [other_cid]
+
+    table.remove(other_cid, "shared")
+    assert ("shared", "home") not in table._by_group
+
+
+def test_group_cap_applies_while_the_entry_is_a_singleton() -> None:
+    """The per-group ceiling counts the compact singleton as one member."""
+    table = RoutingTable(max_records_per_group=1)
+    base = PeerRecord(
+        cid=CID,
+        bucket="shared",
+        group="home",
+        ip="198.51.100.7",
+        cert_fp=FP,
+        version="1.0.0",
+        endpoints=(),
+    )
+    other = PeerRecord(
+        cid="Zz9y8Xx7Ww6Vv5Uu4Tt3Ss2R",
+        bucket="shared",
+        group="home",
+        ip="198.51.100.8",
+        cert_fp=FP,
+        version="1.0.0",
+        endpoints=(),
+    )
+    assert table.upsert(base) is True
+    assert table.upsert(other) is False
+    assert table.count("shared", "home") == 1
+
+
+def test_mass_rebuild_keeps_a_singleton_and_a_list_shape() -> None:
+    """The bulk prune rebuild reproduces the compact shape for every survivor."""
+    table = RoutingTable()
+    alive_singleton = PeerRecord(
+        cid=CID,
+        bucket="shared",
+        group="a",
+        ip="198.51.100.1",
+        cert_fp=FP,
+        version="1.0.0",
+        endpoints=(),
+        expires_at=200.0,
+    )
+    alive_first = PeerRecord(
+        cid="B" * 21,
+        bucket="shared",
+        group="b",
+        ip="198.51.100.2",
+        cert_fp=FP,
+        version="1.0.0",
+        endpoints=(),
+        expires_at=200.0,
+    )
+    alive_second = PeerRecord(
+        cid="C" * 21,
+        bucket="shared",
+        group="b",
+        ip="198.51.100.3",
+        cert_fp=FP,
+        version="1.0.0",
+        endpoints=(),
+        expires_at=200.0,
+    )
+    expired = [
+        PeerRecord(
+            cid=chr(ord("D") + index) * 21,
+            bucket="shared",
+            group="c",
+            ip=f"198.51.100.{10 + index}",
+            cert_fp=FP,
+            version="1.0.0",
+            endpoints=(),
+            expires_at=100.0,
+        )
+        for index in range(3)
+    ]
+    for record in (alive_singleton, alive_first, alive_second, *expired):
+        assert table.upsert(record) is True
+
+    assert table.prune(now=150.0) == 3
+
+    assert isinstance(table._by_group[("shared", "a")], tuple)
+    assert isinstance(table._by_group[("shared", "b")], list)
+    assert len(table._by_group[("shared", "b")]) == 2
+    assert set(table._pos) == {
+        (alive_first.cid, "shared", "b"),
+        (alive_second.cid, "shared", "b"),
+    }
+
+
+def test_group_swap_remove_keeps_positions_and_collapses() -> None:
+    """A middle removal swaps the tail into the hole; the last removal collapses."""
+    table = RoutingTable()
+    records = [
+        PeerRecord(
+            cid=cid,
+            bucket="shared",
+            group="home",
+            ip=f"198.51.100.{index + 1}",
+            cert_fp=FP,
+            version="1.0.0",
+            endpoints=(),
+        )
+        for index, cid in enumerate((CID, "B" * 21, "C" * 21))
+    ]
+    for record in records:
+        assert table.upsert(record) is True
+    first, middle, last = records
+    first_key = (first.cid, "shared", "home")
+    middle_key = (middle.cid, "shared", "home")
+    last_key = (last.cid, "shared", "home")
+    assert table._pos == {first_key: 0, middle_key: 1, last_key: 2}
+
+    table._drop(middle_key)
+    assert table._by_group[("shared", "home")] == [first_key, last_key]
+    assert table._pos == {first_key: 0, last_key: 1}
+
+    table._drop(last_key)
+    assert table._by_group[("shared", "home")] == first_key
+    assert table._pos == {}
+
+
 def test_token_bucket_burst_then_sustained() -> None:
     lim = TokenBucketLimiter(capacity=10, refill=5, window=60.0)
     now = 1000.0

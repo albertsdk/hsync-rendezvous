@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Sequence
-from typing import Any
 
 from hsync_common.protocol.rendezvous import RDV_ALPN, RDV_IDLE_TIMEOUT
 
@@ -39,6 +38,7 @@ from hsync_rendezvous.limits import (
 )
 from hsync_rendezvous.quic import (
     RendezvousQuicProtocol,
+    RendezvousQuicServer,
     build_quic_configuration,
     protocol_factory,
     serve_quic_port,
@@ -46,6 +46,7 @@ from hsync_rendezvous.quic import (
 from hsync_rendezvous.stun import StunResponder
 from hsync_rendezvous.tcp import (
     RendezvousTcpProtocol,
+    TcpListener,
     serve_tcp_port,
     tcp_protocol_factory,
 )
@@ -81,10 +82,10 @@ __all__ = [
 ]
 
 
-async def _bind_each_port(
+async def _bind_each_port[ServerT](
     ports: Sequence[int],
-    bind_one: Callable[[int], Awaitable[tuple[Any, int]]],
-) -> tuple[list[Any], list[int], list[tuple[int, BaseException]], BaseException | None]:
+    bind_one: Callable[[int], Awaitable[tuple[ServerT, int]]],
+) -> tuple[list[ServerT], list[int], list[tuple[int, BaseException]], BaseException | None]:
     """Bind *ports* one at a time, best-effort (shared by both transports).
 
     A port that refuses to bind is skipped and reported in ``failures`` so the
@@ -93,7 +94,7 @@ async def _bind_each_port(
     server plus its real port (an ``0`` port resolves to the kernel-assigned
     one), keeping the per-transport bind detail next to its transport.
     """
-    servers: list[Any] = []
+    servers: list[ServerT] = []
     bound_ports: list[int] = []
     failures: list[tuple[int, BaseException]] = []
     first_error: BaseException | None = None
@@ -120,7 +121,7 @@ async def start_servers(
     idle_timeout: float = RDV_IDLE_TIMEOUT,
     connection_guard: ConnectionGuard | None = None,
     stun: bool = True,
-) -> tuple[list[Any], list[int], NodeIdentity, list[tuple[int, BaseException]]]:
+) -> tuple[list[RendezvousQuicServer], list[int], NodeIdentity, list[tuple[int, BaseException]]]:
     """Bind one QUIC/UDP listener per port, all sharing ONE process-wide
     ``handler``, TLS identity and ``connection_guard``.
 
@@ -162,7 +163,7 @@ async def start_server(
     idle_timeout: float = RDV_IDLE_TIMEOUT,
     connection_guard: ConnectionGuard | None = None,
     stun: bool = True,
-) -> tuple[Any, int, NodeIdentity]:
+) -> tuple[RendezvousQuicServer, int, NodeIdentity]:
     """Start a single QUIC/UDP listener and return ``(server, bound_port, identity)``.
 
     Single-port form of :func:`start_servers` — the common one-listener case.
@@ -191,7 +192,7 @@ async def start_tcp_servers(
     *,
     identity: NodeIdentity | None = None,
     connection_guard: ConnectionGuard | None = None,
-) -> tuple[list[asyncio.Server], list[int], NodeIdentity, list[tuple[int, BaseException]]]:
+) -> tuple[list[TcpListener], list[int], NodeIdentity, list[tuple[int, BaseException]]]:
     """Bind one TLS/TCP listener per port, all sharing ONE handler/identity/guard.
 
     Same best-effort binding contract as :func:`start_servers`: a port that
@@ -223,7 +224,7 @@ async def start_tcp_server(
     *,
     identity: NodeIdentity | None = None,
     connection_guard: ConnectionGuard | None = None,
-) -> tuple[asyncio.Server, int, NodeIdentity]:
+) -> tuple[TcpListener, int, NodeIdentity]:
     """Start a single TLS/TCP listener and return ``(server, bound_port, identity)``.
 
     Single-port form of :func:`start_tcp_servers` — the common one-listener case.

@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import socket
 import ssl
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -25,6 +27,7 @@ from hsync_rendezvous.server import (
     make_identity,
     start_tcp_server,
 )
+from hsync_rendezvous.tcp import TcpListener
 
 CID = "A1b2C3d4E5f6G7h8I9j0K"
 FP = "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99"
@@ -410,3 +413,26 @@ async def test_only_a_matched_tcp_attach_is_exempt_from_admission() -> None:
             if writer is not None:
                 writer.close()
         server.close()
+
+
+async def test_tcp_listener_reports_an_unexpected_session_failure(monkeypatch) -> None:
+    """The handshake/session edge must reach the always-on channel."""
+    events: list[tuple[str, dict[str, object]]] = []
+    monkeypatch.setattr(
+        "hsync_rendezvous.tcp.error_event",
+        lambda event, **fields: events.append((event, fields)),
+    )
+    listener = TcpListener(socket.socket(), lambda: object(), asyncio.get_running_loop())
+    connection = MagicMock()
+
+    class _BrokenProtocol:
+        async def serve_accepted(self, conn: object) -> None:
+            raise RuntimeError("boom")
+
+    try:
+        await listener._serve(_BrokenProtocol(), connection)
+    finally:
+        listener._sock.close()
+
+    assert ("tcp session failed", {"exc": "RuntimeError"}) in events
+    connection.close.assert_called_once_with()

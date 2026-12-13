@@ -28,6 +28,7 @@ from hsync_common.protocol.rest import PROMETHEUS_CONTENT_TYPE, REST_METRICS_PAT
 from hsync_common.ratelimit import TokenBucketLimiter
 from pydantic import SecretStr
 
+from hsync_rendezvous.diagnostics import error_event
 from hsync_rendezvous.stats import NodeStats
 
 __all__ = [
@@ -160,7 +161,22 @@ class MetricsServer:
             return
         task = asyncio.create_task(self._handle(reader, writer))
         self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        task.add_done_callback(self._done)
+
+    def _done(self, task: asyncio.Task[None]) -> None:
+        """Retire a request task and surface an unexpected failure.
+
+        ``_handle`` catches the request-level failures it expects; anything else
+        is a bug or an unmodelled transport error. Without this callback the
+        exception would only reach asyncio's default handler, with no always-on
+        operator signal (and the task would be silently forgotten).
+        """
+        self._tasks.discard(task)
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc is not None:
+            error_event("metrics request failed", exc=type(exc).__name__)
 
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         """Answer one request; the head is read before any refusal is written.

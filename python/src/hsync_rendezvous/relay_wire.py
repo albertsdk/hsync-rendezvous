@@ -7,9 +7,8 @@ change independently.
 
 from __future__ import annotations
 
-from typing import Any
-
 from hsync_common.streams import close_writer
+from pydantic import ValidationError
 
 from hsync_rendezvous.protocol import (
     PROTOCOL_VERSION_RDV,
@@ -25,6 +24,7 @@ from hsync_rendezvous.protocol import (
     RdvRelayOk,
     RdvRelayPing,
 )
+from hsync_rendezvous.streams import ByteWriter
 
 __all__ = [
     "close_writer",
@@ -43,7 +43,7 @@ def terminate(payload: bytes) -> bytes:
     return payload + b"\n"
 
 
-async def refuse(writer: Any, error: RdvError) -> None:
+async def refuse(writer: ByteWriter, error: RdvError) -> None:
     """Write a ``relay_error`` line and close the stream."""
     try:
         writer.write(terminate(error_frame(error)))
@@ -54,10 +54,15 @@ async def refuse(writer: Any, error: RdvError) -> None:
 
 
 def is_ping(raw: bytes, cid: str, bucket: str) -> bool:
-    """Whether ``raw`` is a ``relay_ping`` for this listener (never logged)."""
+    """Whether ``raw`` is a ``relay_ping`` for this listener (never logged).
+
+    Only a wire-validation failure is a "not a ping"; any other exception is a
+    programming error and must stay visible instead of being folded into a
+    silent False.
+    """
     try:
         frame = RDV_FRAME_ADAPTER.validate_json(raw)
-    except Exception:
+    except ValidationError:
         return False
     return isinstance(frame, RdvRelayPing) and frame.cid == cid and frame.bucket == bucket
 

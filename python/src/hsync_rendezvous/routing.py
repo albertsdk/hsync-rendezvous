@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import TypeVar
 
@@ -65,7 +66,7 @@ class PeerRecord:
     epoch: int = 0
     sync_direction: SyncDirection = "bidirectional"
     expires_at: float = field(default_factory=lambda: time.monotonic() + DEFAULT_TTL)
-    # Materialized wire projection, lazily built by RendezvousHandler._to_peer and kept
+    # Materialized wire projection, lazily built by ``wire.peer_fragment`` and kept
     # as pre-serialized JSON bytes rather than the pydantic ``RdvPeer`` model:
     # the bytes are exactly what the response embeds, so caching them both halves
     # the per-record footprint and removes the per-query model rebuild. Valid
@@ -121,6 +122,71 @@ _CidKey = tuple[str, str, str | None]
 _CidIndexEntry = _CidKey | set[_CidKey]
 _CidIndex = dict[tuple[str, str], _CidIndexEntry]
 
+_GroupKey = tuple[str, str | None]
+# ``_by_group`` maps ``(bucket, group)`` to its keys: one key tuple for the
+# common singleton group, a list only when a second peer joins. The list is
+# maintained with a key -> position map for O(1) swap-removal.
+_GroupEntry = _CidKey | list[_CidKey]
+_GroupIndex = dict[_GroupKey, _GroupEntry]
+
+
+def _group_len(entry: _GroupEntry | None) -> int:
+    """Number of keys in one group entry (0 when absent)."""
+    if entry is None:
+        return 0
+    return len(entry) if isinstance(entry, list) else 1
+
+
+def _group_keys(entry: _GroupEntry) -> Sequence[_CidKey]:
+    """The keys of one group entry as a sequence (no copy)."""
+    return entry if isinstance(entry, list) else (entry,)
+
+
+def _group_add(
+    by_group: _GroupIndex,
+    pos: dict[_CidKey, int],
+    group_key: _GroupKey,
+    key: _CidKey,
+) -> None:
+    """Add *key* to the group index, allocating a list only on a collision."""
+    existing = by_group.get(group_key)
+    if existing is None:
+        by_group[group_key] = key
+    elif isinstance(existing, list):
+        pos[key] = len(existing)
+        existing.append(key)
+    else:
+        # Promote the singleton to a real list; the first key starts at 0.
+        pos[existing] = 0
+        pos[key] = 1
+        by_group[group_key] = [existing, key]
+
+
+def _group_remove(
+    by_group: _GroupIndex,
+    pos: dict[_CidKey, int],
+    group_key: _GroupKey,
+    key: _CidKey,
+) -> None:
+    """Remove *key* from one group entry, collapsing a multi-key list to one key."""
+    entry = by_group.get(group_key)
+    if entry is None:
+        return
+    if not isinstance(entry, list):
+        if entry == key:
+            del by_group[group_key]
+        return
+    index = pos.pop(key)
+    last = entry[-1]
+    if index != len(entry) - 1:
+        entry[index] = last
+        pos[last] = index
+    entry.pop()
+    if len(entry) == 1:
+        remaining = entry[0]
+        by_group[group_key] = remaining
+        pos.pop(remaining, None)
+
 
 def _cid_add(by_cid: _CidIndex, key: _CidKey) -> None:
     """Add *key* to the CID index, allocating a set only on a real collision."""
@@ -174,7 +240,7 @@ class RoutingTable:
         max_records_per_bucket: int | None = None,
     ) -> None:
         self._records: dict[tuple[str, str, str | None], PeerRecord] = {}
-        self._by_group: dict[tuple[str, str | None], list[tuple[str, str, str | None]]] = {}
+        self._by_group: _GroupIndex = {}
         # ``(cid, bucket) -> key`` for the usual single-group record; a set only
         # when the peer uses several groups of that bucket (see ``_cid_add``).
         self._by_cid: _CidIndex = {}
@@ -210,16 +276,13 @@ class RoutingTable:
                 and self._per_bucket.get(record.bucket, 0) >= self._max_per_bucket
             ):
                 return False
-            group_keys = self._by_group.get((record.bucket, record.group))
+            group_key = (record.bucket, record.group)
             if (
                 self._max_per_group is not None
-                and group_keys is not None
-                and len(group_keys) >= self._max_per_group
+                and _group_len(self._by_group.get(group_key)) >= self._max_per_group
             ):
                 return False
-            lst = self._by_group.setdefault((record.bucket, record.group), [])
-            self._pos[key] = len(lst)
-            lst.append(key)
+            _group_add(self._by_group, self._pos, group_key, key)
             _cid_add(self._by_cid, key)
             self._per_bucket[record.bucket] = self._per_bucket.get(record.bucket, 0) + 1
         self._records[key] = record
@@ -231,16 +294,7 @@ class RoutingTable:
         Does NOT touch ``_by_cid``: ``remove`` pops the whole ``(cid, bucket)`` set
         itself, and ``prune`` discards the key from it inline.
         """
-        bucket, group = key[1], key[2]
-        lst = self._by_group[(bucket, group)]
-        pos = self._pos.pop(key)
-        last = lst[-1]
-        if pos != len(lst) - 1:
-            lst[pos] = last
-            self._pos[last] = pos
-        lst.pop()
-        if not lst:
-            del self._by_group[(bucket, group)]
+        _group_remove(self._by_group, self._pos, (key[1], key[2]), key)
 
     def _decrement_bucket(self, bucket: str) -> None:
         """Account one record leaving ``bucket`` (keeps ``_per_bucket`` exact)."""
@@ -259,14 +313,12 @@ class RoutingTable:
 
     def _rebuild_indexes(self) -> None:
         """Rebuild every secondary index from ``_records`` in one linear pass."""
-        by_group: dict[tuple[str, str | None], list[tuple[str, str, str | None]]] = {}
+        by_group: _GroupIndex = {}
         by_cid: _CidIndex = {}
         pos: dict[tuple[str, str, str | None], int] = {}
         per_bucket: dict[str, int] = {}
         for key in self._records:
-            lst = by_group.setdefault((key[1], key[2]), [])
-            pos[key] = len(lst)
-            lst.append(key)
+            _group_add(by_group, pos, (key[1], key[2]), key)
             _cid_add(by_cid, key)
             per_bucket[key[1]] = per_bucket.get(key[1], 0) + 1
         self._by_group = by_group
@@ -425,7 +477,7 @@ class RoutingTable:
             items[i], items[j] = items[j], items[i]
 
     def _active_records(
-        self, keys: list[tuple[str, str, str | None]], now: float
+        self, keys: Sequence[tuple[str, str, str | None]], now: float
     ) -> list[PeerRecord]:
         """Active (unexpired) records for *keys*, one ``records[key]`` lookup per key."""
         records = self._records
@@ -440,9 +492,10 @@ class RoutingTable:
     ) -> list[PeerRecord]:
         """Return a random sample (up to ``limit``) of active peers in the bucket."""
         now = now if now is not None else time.monotonic()
-        keys = self._by_group.get((bucket, group))
-        if not keys:
+        entry = self._by_group.get((bucket, group))
+        if entry is None:
             return []
+        keys = _group_keys(entry)
         records = self._records
         n = len(keys)
         k = min(limit, n)
@@ -493,4 +546,4 @@ class RoutingTable:
             # insert/remove and rebuilt on mass expiry, so this is O(1) instead
             # of a full-table scan.
             return self._per_bucket.get(bucket, 0)
-        return len(self._by_group.get((bucket, group), ()))
+        return _group_len(self._by_group.get((bucket, group)))

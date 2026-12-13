@@ -12,6 +12,9 @@ from __future__ import annotations
 import asyncio
 import json
 
+import pytest
+
+from hsync_rendezvous import relay_wire
 from hsync_rendezvous.protocol import (
     RdvRelayAttach,
     RdvRelayConnect,
@@ -312,3 +315,17 @@ async def test_an_idle_session_is_dropped_by_the_watchdog() -> None:
     assert registry.sessions == 0
     listener_task.cancel()
     await asyncio.gather(listener_task, return_exceptions=True)
+
+
+def test_is_ping_narrows_wire_failures_to_validation(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A malformed line is not a ping; a programming error must stay visible."""
+    assert relay_wire.is_ping(b"not-json", CID, BUCKET) is False
+
+    class _BrokenAdapter:
+        @staticmethod
+        def validate_json(raw: bytes) -> object:
+            raise RuntimeError("adapter bug")
+
+    monkeypatch.setattr(relay_wire, "RDV_FRAME_ADAPTER", _BrokenAdapter)
+    with pytest.raises(RuntimeError, match="adapter bug"):
+        relay_wire.is_ping(b"{}", CID, BUCKET)

@@ -43,6 +43,11 @@ exists. `NRestarts` climbing above zero is the signal that something is failing 
 runtime — read the journal for the always-on `warn`/`error` lines instead of
 waiting for clients to report it.
 
+The TTL sweep, watchdog pings, stats publication and UPnP refresh are supervised:
+an unexpected failure is reported on the always-on channel and the duty restarts
+after one second, so a transient filesystem or network error does not silently
+leave the node unmaintained.
+
 ## Probe it from outside
 
 Supervision answers "is the process alive?". Only a request from another host

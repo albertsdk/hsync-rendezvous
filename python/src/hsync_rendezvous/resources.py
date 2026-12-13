@@ -132,8 +132,8 @@ def total_memory_bytes() -> int:
     """
     limit = _get_memory_limit_bytes()
     if limit is not None:
-        return limit
-    return _shared_total_memory_bytes() or _FALLBACK_MEMORY_BYTES
+        return int(limit)
+    return int(_shared_total_memory_bytes() or _FALLBACK_MEMORY_BYTES)
 
 
 def available_memory_bytes() -> int:
@@ -144,7 +144,7 @@ def available_memory_bytes() -> int:
     """
     available = _shared_available_memory_bytes()
     if available is not None:
-        return available
+        return int(available)
     return total_memory_bytes()
 
 

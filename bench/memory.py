@@ -35,6 +35,7 @@ import sys
 import tempfile
 import tracemalloc
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -49,8 +50,8 @@ from harness import (
     terminate,
 )
 from hsync_common.ratelimit import TokenBucketLimiter
-from hsync_rendezvous.handler import RendezvousHandler
 from hsync_rendezvous.routing import PeerRecord, RoutingTable
+from hsync_rendezvous.wire import peer_fragment
 
 
 def _retained(build: Callable[[], object]) -> tuple[int, object]:
@@ -83,18 +84,31 @@ def _make_record(index: int, bucket: str, endpoints: int) -> PeerRecord:
     )
 
 
-def _measure_records(records: int, endpoints: int, *, wire: bool) -> float:
-    """Retained bytes per live routing-table record (indexes + optional cache)."""
+def _measure_records(
+    records: int,
+    endpoints: int,
+    *,
+    wire: bool,
+    group_size: int | None = None,
+) -> float:
+    """Retained bytes per live routing-table record (indexes + optional cache).
+
+    ``group_size=None`` puts every record in one group (the common large-group
+    case); ``group_size=1`` models one group per peer, which is where the
+    compact ``_by_group`` representation pays off.
+    """
 
     def build() -> RoutingTable:
         table = RoutingTable()
         for index in range(records):
             record = _make_record(index, "shared", endpoints)
+            if group_size is not None:
+                record = replace(record, group=f"g{index // group_size}")
             table.upsert(record)
             if wire:
                 # Steady state: every record has served a query at least once,
                 # so its pre-serialized fragment is cached on the record.
-                RendezvousHandler._to_peer(record)
+                peer_fragment(record)
         return table
 
     total, table = _retained(build)
@@ -203,6 +217,15 @@ def main() -> None:
         results["section_a"].append(
             {"name": name, "bytes_per_item": round(per_item, 1), "items": args.records}
         )
+    per_item = _measure_records(args.records, 3, wire=True, group_size=1)
+    rows.append(("routing record (singleton groups, endpoints=3)", per_item, args.records))
+    results["section_a"].append(
+        {
+            "name": "routing record (singleton groups, endpoints=3)",
+            "bytes_per_item": round(per_item, 1),
+            "items": args.records,
+        }
+    )
     per_item = _measure_records(args.records, 3, wire=False)
     rows.append(("routing record (no wire cache, endpoints=3)", per_item, args.records))
     results["section_a"].append(

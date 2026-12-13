@@ -20,6 +20,7 @@ import sys
 import time
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -37,6 +38,7 @@ from pydantic import SecretStr
 from hsync_rendezvous import VERSION_BANNER, __version__
 from hsync_rendezvous.binding import (
     BindError,
+    BoundServer,
     ReadyFileError,
 )
 from hsync_rendezvous.binding import (
@@ -61,6 +63,9 @@ from hsync_rendezvous.lifecycle import (
 )
 from hsync_rendezvous.lifecycle import (
     remove_ready_file as _remove_ready_file,
+)
+from hsync_rendezvous.lifecycle import (
+    restart_loop as _restart_loop,
 )
 from hsync_rendezvous.lifecycle import (
     stats_loop as _stats_loop,
@@ -165,7 +170,7 @@ KEYS_FD_READ_TIMEOUT_SECONDS = 5.0
 
 def default_identity_path() -> Path:
     """Resolve the identity path: ``$HSYNC_RENDEZVOUS_IDENTITY`` or the state dir."""
-    return state_path("rendezvous", "identity.pem", override_env=_DEFAULT_IDENTITY_ENV)
+    return Path(state_path("rendezvous", "identity.pem", override_env=_DEFAULT_IDENTITY_ENV))
 
 
 def _resolve_identity(
@@ -724,7 +729,7 @@ async def _bind_transports(
     udp: bool,
     tcp: bool,
     stun: bool,
-) -> tuple[list[Any], list[int], NodeIdentity | None, list[BindError]]:
+) -> tuple[list[BoundServer], list[int], NodeIdentity | None, list[BindError]]:
     """Bind every enabled transport; return the servers, ports and failures."""
     specs = (
         (
@@ -743,7 +748,7 @@ async def _bind_transports(
             "co-hosted HTTPS server — run the node QUIC-only with --no-tcp.",
         ),
     )
-    servers: list[Any] = []
+    servers: list[BoundServer] = []
     bound_ports: list[int] = []
     resolved_identity = identity
     bind_errors: list[BindError] = []
@@ -857,12 +862,25 @@ async def _async_main(
         # for the socket the clients actually use.
         notify_ready(stats.status_text())
 
-        tasks.append(asyncio.create_task(_prune_loop(handler, connection_guard)))
+        tasks.append(
+            asyncio.create_task(
+                _restart_loop("prune", lambda: _prune_loop(handler, connection_guard))
+            )
+        )
         if stats_file is not None or notify_available():
-            tasks.append(asyncio.create_task(_stats_loop(stats, stats_file, stats_interval)))
+            tasks.append(
+                asyncio.create_task(
+                    _restart_loop(
+                        "stats",
+                        lambda: _stats_loop(stats, stats_file, stats_interval),
+                    )
+                )
+            )
         watchdog = watchdog_interval()
         if watchdog is not None:
-            tasks.append(asyncio.create_task(_watchdog_loop(watchdog)))
+            tasks.append(
+                asyncio.create_task(_restart_loop("watchdog", lambda: _watchdog_loop(watchdog)))
+            )
         if upnp:
             # One mapping per (bound port, enabled transport): every offered door
             # must also be mapped on the router, not just the first. A client may
@@ -875,7 +893,7 @@ async def _async_main(
             for port in unique_ports:
                 manager = UpnpManager(port, protocols=mapping_protocols)
                 upnp_managers.append(manager)
-                tasks.append(asyncio.create_task(manager.run()))
+                tasks.append(asyncio.create_task(_restart_loop("upnp", partial(manager.run))))
 
         await asyncio.Future()  # serve forever
     finally:

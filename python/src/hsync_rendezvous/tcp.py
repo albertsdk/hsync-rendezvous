@@ -25,7 +25,7 @@ from collections.abc import Callable
 
 from hsync_common.protocol.rendezvous import RDV_ALPN, RDV_IDLE_TIMEOUT
 
-from hsync_rendezvous.diagnostics import debug_event
+from hsync_rendezvous.diagnostics import debug_event, error_event
 from hsync_rendezvous.guard import ConnectionGuard
 from hsync_rendezvous.handler import RendezvousHandler
 from hsync_rendezvous.limits import MAX_STREAM_DATA_BYTES, TCP_HANDSHAKE_TIMEOUT, TCP_LISTEN_BACKLOG
@@ -240,6 +240,11 @@ class TcpListener:
         try:
             await protocol.serve_accepted(conn)
         except Exception as exc:
+            # The session loop already reports unexpected failures; this covers
+            # the handshake/transport edges around it. Node health must stay
+            # visible without --debug, while the exception class carries no peer
+            # identity.
+            error_event("tcp session failed", exc=type(exc).__name__)
             debug_event("tcp session failed", exc=type(exc).__name__)
             with contextlib.suppress(OSError):
                 conn.close()

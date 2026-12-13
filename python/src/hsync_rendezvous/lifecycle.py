@@ -11,11 +11,12 @@ from __future__ import annotations
 import asyncio
 import os
 import time
+from collections.abc import Awaitable, Callable
 
 from hsync_common.fs import atomic_write_text
 
 from hsync_rendezvous.binding import ReadyFileError
-from hsync_rendezvous.diagnostics import warn_event
+from hsync_rendezvous.diagnostics import error_event, warn_event
 from hsync_rendezvous.guard import ConnectionGuard
 from hsync_rendezvous.handler import REQUEST_PATH_PRUNE_BUDGET, RendezvousHandler
 from hsync_rendezvous.stats import NodeStats
@@ -24,6 +25,7 @@ from hsync_rendezvous.systemd import notify_status, notify_watchdog
 __all__ = [
     "prune_loop",
     "remove_ready_file",
+    "restart_loop",
     "stats_loop",
     "watchdog_loop",
     "write_ready_file",
@@ -54,6 +56,33 @@ def remove_ready_file(path: str) -> None:
         os.remove(path)
     except FileNotFoundError:
         pass
+
+
+async def restart_loop(
+    name: str,
+    factory: Callable[[], Awaitable[None]],
+    *,
+    delay: float = 1.0,
+) -> None:
+    """Keep one maintenance loop running, reporting and restarting on failure.
+
+    A maintenance task that dies silently is worse than a noisy one: TTL pruning,
+    watchdog pings, stats publication and UPnP refresh all degrade the node
+    without an operator-visible signal. The factory is called again after a short
+    delay, so a transient filesystem/network failure heals and a deterministic
+    bug is reported (throttled by ``error_event``) instead of stopping the duty.
+    Cancellation is control flow and propagates to the caller's shutdown.
+    """
+    while True:
+        try:
+            await factory()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            error_event("background task stopped", action=name, exc=type(exc).__name__)
+        else:
+            error_event("background task exited", action=name)
+        await asyncio.sleep(delay)
 
 
 async def prune_loop(
