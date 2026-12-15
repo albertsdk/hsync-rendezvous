@@ -489,7 +489,7 @@ ssh = ["bcrypt (>=3.1.5)"]
 
 [[package]]
 name = "hsync-common"
-version = "1.2.2"
+version = "1.2.3"
 description = "HSYNC Common - shared models, constants, and compression utilities"
 optional = false
 python-versions = ">=3.12,<3.15"
@@ -1589,4 +1589,4 @@ cffi = ["cffi (>=1.17,<2.0) ; platform_python_implementation != \"PyPy\" and pyt
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12,<3.15"
-content-hash = "72fcbecb6892484da5df4b6a89498288c53c63b75fede16d3197cf54e91e7c00"
+content-hash = "4bda75b05611413c1af430af875415fffd4b99fa5b5eca1c5a9d458ffa205a90"
