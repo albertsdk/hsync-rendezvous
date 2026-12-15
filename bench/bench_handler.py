@@ -50,8 +50,8 @@ from harness import (
     refresh_frame,
     register_frame,
 )
-from hsync_rendezvous.handler import RendezvousHandler
-from hsync_rendezvous.resources import ResourceLimits
+from hsync_rendezvous.core.handler import RendezvousHandler
+from hsync_rendezvous.core.resources import ResourceLimits
 
 _PEER_IP = "198.51.100.7"
 _PEER_PORT = 54321

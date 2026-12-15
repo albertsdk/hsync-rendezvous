@@ -18,10 +18,10 @@ from typing import Any
 import pytest
 from pydantic import SecretStr
 
-from hsync_rendezvous.handler import RendezvousHandler
+from hsync_rendezvous.core.handler import RendezvousHandler
+from hsync_rendezvous.core.stats import NodeStats
+from hsync_rendezvous.core.tokens import derive_bucket_token
 from hsync_rendezvous.server import build_quic_configuration, load_or_create_identity, make_identity
-from hsync_rendezvous.stats import NodeStats
-from hsync_rendezvous.tokens import derive_bucket_token
 
 CID = "A1b2C3d4E5f6G7h8I9j0K"
 FP = "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99"

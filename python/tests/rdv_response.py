@@ -4,7 +4,7 @@ The daemon serializes ``response`` with the hand-assembled envelope in
 ``RendezvousHandler._response`` (cached peer fragments around fixed
 server-controlled fields). This standalone mirror is the independent oracle
 that pins that byte format; it deliberately lives under ``tests/`` instead of
-``hsync_rendezvous.protocol`` so the production wire builder keeps exactly one
+``hsync_rendezvous.protocol.frames`` so the production wire builder keeps exactly one
 implementation.
 """
 
@@ -14,7 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
-from hsync_rendezvous.protocol import RdvError, RdvPeer
+from hsync_rendezvous.protocol.frames import RdvError, RdvPeer
 
 __all__ = ["RDV_RESPONSE_ADAPTER", "RdvResponse"]
 

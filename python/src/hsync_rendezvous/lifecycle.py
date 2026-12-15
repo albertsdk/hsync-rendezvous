@@ -16,10 +16,10 @@ from collections.abc import Awaitable, Callable
 from hsync_common.fs import atomic_write_text
 
 from hsync_rendezvous.binding import ReadyFileError
-from hsync_rendezvous.diagnostics import error_event, warn_event
-from hsync_rendezvous.guard import ConnectionGuard
-from hsync_rendezvous.handler import REQUEST_PATH_PRUNE_BUDGET, RendezvousHandler
-from hsync_rendezvous.stats import NodeStats
+from hsync_rendezvous.core.diagnostics import error_event, warn_event
+from hsync_rendezvous.core.guard import ConnectionGuard
+from hsync_rendezvous.core.handler import REQUEST_PATH_PRUNE_BUDGET, RendezvousHandler
+from hsync_rendezvous.core.stats import NodeStats
 from hsync_rendezvous.systemd import notify_status, notify_watchdog
 
 __all__ = [

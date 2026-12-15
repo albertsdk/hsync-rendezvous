@@ -50,8 +50,8 @@ from harness import (
     terminate,
 )
 from hsync_common.ratelimit import TokenBucketLimiter
-from hsync_rendezvous.routing import PeerRecord, RoutingTable
-from hsync_rendezvous.wire import peer_fragment
+from hsync_rendezvous.core.routing import PeerRecord, RoutingTable
+from hsync_rendezvous.core.wire import peer_fragment
 
 
 def _retained(build: Callable[[], object]) -> tuple[int, object]:

@@ -59,7 +59,7 @@ needs no inbound observation on a stream it initiated.
 - **Demultiplexing**: a datagram whose first two bytes are `0x00 0x01` (binding
   request), whose bytes 4–7 are the magic cookie `0x2112A442`, whose attribute
   length is a multiple of four and within the node's bound
-  (`python/src/hsync_rendezvous/limits.py::STUN_MAX_REQUEST_BYTES`), and that has
+  (`python/src/hsync_rendezvous/core/limits.py::STUN_MAX_REQUEST_BYTES`), and that has
   no trailing bytes is STUN; everything else goes to the QUIC stack unchanged. The
   check runs **before** aioquic's connection-id demultiplexing (a binding request
   has no connection id to route on).
@@ -75,7 +75,7 @@ needs no inbound observation on a stream it initiated.
   other peers, buckets or the node.
 - **Bounded**: a per-source token bucket (`STUN_RATE_PER_SECOND` /
   `STUN_BURST_PER_IP` / `STUN_MAX_TRACKED_IPS` in
-  `python/src/hsync_rendezvous/limits.py`) is the amplification ceiling (20-byte
+  `python/src/hsync_rendezvous/core/limits.py`) is the amplification ceiling (20-byte
   request → 32-byte answer). Over budget the datagram is dropped **silently**
   (never answered, never handed to QUIC).
 - **Toggle**: `--no-stun` (`HSYNC_RENDEZVOUS_STUN=0`) disables the responder, and

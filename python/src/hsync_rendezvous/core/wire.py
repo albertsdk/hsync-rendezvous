@@ -10,7 +10,8 @@ byte-for-byte contract stays pinned by the handler tests.
 
 from __future__ import annotations
 
-from hsync_rendezvous.protocol import (
+from hsync_rendezvous.core.routing import PeerRecord
+from hsync_rendezvous.protocol.frames import (
     MAX_RELAY_ENDPOINTS,
     PROTOCOL_VERSION_RDV,
     RDV_PEER_ADAPTER,
@@ -19,7 +20,6 @@ from hsync_rendezvous.protocol import (
     RdvError,
     RdvPeer,
 )
-from hsync_rendezvous.routing import PeerRecord
 
 __all__ = [
     "ack_bytes",

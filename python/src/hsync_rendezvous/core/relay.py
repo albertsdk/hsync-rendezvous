@@ -26,7 +26,7 @@ session byte cap and a per-session idle watchdog that drops the bridge after
 ``idle_timeout`` without traffic. Every counter kept here is an aggregate — no
 CID, bucket, IP or port leaves this module.
 
-Consumers: ``hsync_rendezvous.server`` (stream handoff), ``hsync_rendezvous.handler``
+Consumers: ``hsync_rendezvous.server`` (stream handoff), ``hsync_rendezvous.core.handler``
 (validation/authorization), ``hsync_rendezvous.cli`` (the switch + quotas) and
 the white-box tests.
 """
@@ -39,33 +39,38 @@ import time
 
 from hsync_common.ratelimit import TokenBucket
 
-from hsync_rendezvous.diagnostics import debug_event, debug_log
-from hsync_rendezvous.framing import FrameTooLarge, read_ndjson
-from hsync_rendezvous.protocol import RdvError, RdvRelayAttach, RdvRelayConnect, RdvRelayListen
-from hsync_rendezvous.relay_state import (
+from hsync_rendezvous.core.diagnostics import debug_event, debug_log
+from hsync_rendezvous.core.relay_state import (
     Listener as _Listener,
 )
-from hsync_rendezvous.relay_state import (
+from hsync_rendezvous.core.relay_state import (
     Pending as _Pending,
 )
-from hsync_rendezvous.relay_state import (
+from hsync_rendezvous.core.relay_state import (
     PrefixedReader as PrefixedReader,
 )
-from hsync_rendezvous.relay_state import (
+from hsync_rendezvous.core.relay_state import (
     RelayHandoff as RelayHandoff,
 )
-from hsync_rendezvous.relay_state import (
+from hsync_rendezvous.core.relay_state import (
     RelayQuotas as RelayQuotas,
 )
-from hsync_rendezvous.relay_wire import close_writer as _close
-from hsync_rendezvous.relay_wire import incoming_frame as _incoming
-from hsync_rendezvous.relay_wire import is_ping as _is_ping
-from hsync_rendezvous.relay_wire import listening_frame as _listening
-from hsync_rendezvous.relay_wire import ok_frame as _ok
-from hsync_rendezvous.relay_wire import refuse as _refuse
-from hsync_rendezvous.relay_wire import terminate as _line
-from hsync_rendezvous.stats import NodeStats
-from hsync_rendezvous.streams import AdmissionHandle, ByteReader, ByteWriter
+from hsync_rendezvous.core.stats import NodeStats
+from hsync_rendezvous.protocol.frames import (
+    RdvError,
+    RdvRelayAttach,
+    RdvRelayConnect,
+    RdvRelayListen,
+)
+from hsync_rendezvous.protocol.framing import FrameTooLarge, read_ndjson
+from hsync_rendezvous.protocol.relay_wire import close_writer as _close
+from hsync_rendezvous.protocol.relay_wire import incoming_frame as _incoming
+from hsync_rendezvous.protocol.relay_wire import is_ping as _is_ping
+from hsync_rendezvous.protocol.relay_wire import listening_frame as _listening
+from hsync_rendezvous.protocol.relay_wire import ok_frame as _ok
+from hsync_rendezvous.protocol.relay_wire import refuse as _refuse
+from hsync_rendezvous.protocol.relay_wire import terminate as _line
+from hsync_rendezvous.protocol.streams import AdmissionHandle, ByteReader, ByteWriter
 
 __all__ = [
     "RELAY_ATTACH_TIMEOUT_S",

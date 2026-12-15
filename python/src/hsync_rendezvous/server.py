@@ -1,9 +1,9 @@
 """Transport assembly and public surface of the rendezvous node.
 
-Binds the process-wide :class:`~hsync_rendezvous.handler.RendezvousHandler`,
-TLS identity and :class:`~hsync_rendezvous.guard.ConnectionGuard` to one or more
+Binds the process-wide :class:`~hsync_rendezvous.core.handler.RendezvousHandler`,
+TLS identity and :class:`~hsync_rendezvous.core.guard.ConnectionGuard` to one or more
 listeners, on **both** transports. The per-transport code lives in
-:mod:`hsync_rendezvous.quic` and :mod:`hsync_rendezvous.tcp`; the reusable
+:mod:`hsync_rendezvous.transport.quic` and :mod:`hsync_rendezvous.transport.tcp`; the reusable
 pieces (identity, guard, TLS material, session loop, limits) live in their own
 modules and are re-exported here as the transport layer's public surface.
 """
@@ -15,9 +15,9 @@ from collections.abc import Awaitable, Callable, Sequence
 
 from hsync_common.protocol.rendezvous import RDV_ALPN, RDV_IDLE_TIMEOUT
 
-from hsync_rendezvous.guard import ConnectionGuard
-from hsync_rendezvous.handler import RendezvousHandler
-from hsync_rendezvous.identity import (
+from hsync_rendezvous.core.guard import ConnectionGuard
+from hsync_rendezvous.core.handler import RendezvousHandler
+from hsync_rendezvous.core.identity import (
     IdentityError,
     NodeIdentity,
     load_identity,
@@ -26,7 +26,7 @@ from hsync_rendezvous.identity import (
     rotate_identity,
     rotation_hint,
 )
-from hsync_rendezvous.limits import (
+from hsync_rendezvous.core.limits import (
     CONNECTION_ACTIVE_MAX_PER_IP,
     HANDSHAKE_BURST_PER_IP,
     HANDSHAKE_RATE_PER_SECOND,
@@ -36,21 +36,21 @@ from hsync_rendezvous.limits import (
     MAX_SESSIONS_PER_CONNECTION,
     MAX_STREAM_DATA_BYTES,
 )
-from hsync_rendezvous.quic import (
+from hsync_rendezvous.transport.quic import (
     RendezvousQuicProtocol,
     RendezvousQuicServer,
     build_quic_configuration,
     protocol_factory,
     serve_quic_port,
 )
-from hsync_rendezvous.stun import StunResponder
-from hsync_rendezvous.tcp import (
+from hsync_rendezvous.transport.stun import StunResponder
+from hsync_rendezvous.transport.tcp import (
     RendezvousTcpProtocol,
     TcpListener,
     serve_tcp_port,
     tcp_protocol_factory,
 )
-from hsync_rendezvous.tls import build_tls_context
+from hsync_rendezvous.transport.tls import build_tls_context
 
 __all__ = [
     "CONNECTION_ACTIVE_MAX_PER_IP",

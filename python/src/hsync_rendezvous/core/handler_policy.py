@@ -18,9 +18,9 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 
-from hsync_rendezvous.protocol import BUCKET_TOKEN_LEN
-from hsync_rendezvous.ratelimit import TokenBucketLimiter
-from hsync_rendezvous.tokens import constant_time_equals, is_valid_bucket_token
+from hsync_rendezvous.core.ratelimit import TokenBucketLimiter
+from hsync_rendezvous.core.tokens import constant_time_equals, is_valid_bucket_token
+from hsync_rendezvous.protocol.frames import BUCKET_TOKEN_LEN
 
 __all__ = [
     "BAD_TOKEN_IP_LIMIT",

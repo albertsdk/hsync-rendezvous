@@ -1,7 +1,7 @@
 """TLS/TCP transport for ``rdv/1``.
 
 One TLS/TCP connection = one ``rdv/1`` session, reusing the shared
-:mod:`hsync_rendezvous.session` loop.
+:mod:`hsync_rendezvous.transport.session` loop.
 
 Admission runs on the **accepted socket, before the TLS handshake and before a
 single byte is read**: the accept loop charges the :class:`ConnectionGuard`,
@@ -25,11 +25,15 @@ from collections.abc import Callable
 
 from hsync_common.protocol.rendezvous import RDV_ALPN, RDV_IDLE_TIMEOUT
 
-from hsync_rendezvous.diagnostics import debug_event, error_event
-from hsync_rendezvous.guard import ConnectionGuard
-from hsync_rendezvous.handler import RendezvousHandler
-from hsync_rendezvous.limits import MAX_STREAM_DATA_BYTES, TCP_HANDSHAKE_TIMEOUT, TCP_LISTEN_BACKLOG
-from hsync_rendezvous.session import serve_rdv_session
+from hsync_rendezvous.core.diagnostics import debug_event, error_event
+from hsync_rendezvous.core.guard import ConnectionGuard
+from hsync_rendezvous.core.handler import RendezvousHandler
+from hsync_rendezvous.core.limits import (
+    MAX_STREAM_DATA_BYTES,
+    TCP_HANDSHAKE_TIMEOUT,
+    TCP_LISTEN_BACKLOG,
+)
+from hsync_rendezvous.transport.session import serve_rdv_session
 
 __all__ = [
     "RendezvousTcpProtocol",
@@ -107,7 +111,7 @@ class RendezvousTcpProtocol:
     def exempt(self) -> None:
         """Return this connection's generic admission (relay-attach fan-out).
 
-        Called by :meth:`hsync_rendezvous.relay.RelayRegistry._attach` once a
+        Called by :meth:`hsync_rendezvous.core.relay.RelayRegistry._attach` once a
         ``relay_attach`` matches a pending session: the attach is then bounded by
         the relay session quotas, so its handshake token and active slot are
         returned. Idempotent; a later close does not release again.

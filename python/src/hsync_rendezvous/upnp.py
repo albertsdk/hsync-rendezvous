@@ -32,7 +32,7 @@ from hsync_common.upnp import (
     parse_soap_error,
 )
 
-from hsync_rendezvous.diagnostics import debug_event, warn_event
+from hsync_rendezvous.core.diagnostics import debug_event, warn_event
 
 __all__ = [
     "IgdService",

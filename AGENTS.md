@@ -411,7 +411,7 @@ replace self-verification or tests.
 * **Semantic Reuse over Superficial Similarity**: Extract shared logic only when behavior, invariants, and reasons to change are the same. Prefer small local duplication over an incorrect or unstable abstraction.
 
 ### 2. Typing & Data Models
-* **Centralized Models**: Strictly use type hints. For data structures, **ALWAYS** reuse the existing pydantic frame models in `python/src/hsync_rendezvous/protocol.py` (or the `hsync-common` models when the contract lives there).
+* **Centralized Models**: Strictly use type hints. For data structures, **ALWAYS** reuse the existing pydantic frame models in `python/src/hsync_rendezvous/protocol/frames.py` (or the `hsync-common` models when the contract lives there).
 * **No Manual Parsing**: **DO NOT** perform manual parsing or complex dictionary navigation (e.g., `dict.get()`) if a pydantic class already exists to validate and instantiate that specific frame.
 * **SSOT discipline**: shared contracts come from `hsync-common`, not from a local re-definition. The CID pattern and the bucket-name rule are imported from `hsync-common`; any future local mirror is temporary and must be replaced by the `hsync-common` import with a drift test as soon as the dependency exposes it.
 

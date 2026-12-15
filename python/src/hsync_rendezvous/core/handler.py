@@ -3,7 +3,7 @@
 ``RendezvousHandler`` is the transport-agnostic request state machine: it owns
 the in-memory routing table, the register/refresh/query/leave/relay pipeline and
 the STUN-echo reply builder. The token policy and every per-IP/per-bucket budget
-live in :mod:`hsync_rendezvous.handler_policy`; the handler only composes them
+live in :mod:`hsync_rendezvous.core.handler_policy`; the handler only composes them
 and serializes the outcome. It receives raw frame bytes, validates them in a
 single pass and returns the serialized JSON reply (or ``None`` to drop); the
 QUIC/TCP layers only do framing and write the reply back.
@@ -20,8 +20,8 @@ from typing import Literal
 from hsync_common.time_utils import to_iso_seconds
 from pydantic import SecretStr, ValidationError
 
-from hsync_rendezvous.diagnostics import debug_enabled, debug_event, debug_log
-from hsync_rendezvous.handler_policy import (
+from hsync_rendezvous.core.diagnostics import debug_enabled, debug_event, debug_log
+from hsync_rendezvous.core.handler_policy import (
     BAD_TOKEN_IP_LIMIT,
     OP_IP_BURST,
     OP_IP_RATE_PER_SECOND,
@@ -41,7 +41,14 @@ from hsync_rendezvous.handler_policy import (
     AuthorizationPolicy,
     RequestRateLimits,
 )
-from hsync_rendezvous.protocol import (
+from hsync_rendezvous.core.ratelimit import TokenBucketLimiter
+from hsync_rendezvous.core.relay import RelayHandoff, RelayQuotas, RelayRegistry
+from hsync_rendezvous.core.resources import ResourceLimits
+from hsync_rendezvous.core.routing import DEFAULT_TTL, PeerRecord, RoutingTable
+from hsync_rendezvous.core.stats import DropReason, LimitName, NodeStats
+from hsync_rendezvous.core.tokens import derive_bucket_token
+from hsync_rendezvous.core.wire import ack_bytes, peer_fragment, response_bytes
+from hsync_rendezvous.protocol.frames import (
     MAX_RESPONSE_BYTES,
     RDV_FRAME_ADAPTER,
     BucketProto,
@@ -56,14 +63,7 @@ from hsync_rendezvous.protocol import (
     RdvRelayListen,
     RdvRelayPing,
 )
-from hsync_rendezvous.ratelimit import TokenBucketLimiter
-from hsync_rendezvous.relay import RelayHandoff, RelayQuotas, RelayRegistry
-from hsync_rendezvous.relay_wire import error_frame
-from hsync_rendezvous.resources import ResourceLimits
-from hsync_rendezvous.routing import DEFAULT_TTL, PeerRecord, RoutingTable
-from hsync_rendezvous.stats import DropReason, LimitName, NodeStats
-from hsync_rendezvous.tokens import derive_bucket_token
-from hsync_rendezvous.wire import ack_bytes, peer_fragment, response_bytes
+from hsync_rendezvous.protocol.relay_wire import error_frame
 
 __all__ = [
     "BAD_TOKEN_IP_LIMIT",

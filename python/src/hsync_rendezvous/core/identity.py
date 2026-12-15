@@ -22,7 +22,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 from hsync_common import ssl_utils
 
-from hsync_rendezvous.diagnostics import error_event, warn_event
+from hsync_rendezvous.core.diagnostics import error_event, warn_event
 
 __all__ = [
     "IdentityError",

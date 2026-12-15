@@ -10,13 +10,13 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 
-from hsync_rendezvous.limits import (
+from hsync_rendezvous.core.limits import (
     CONNECTION_ACTIVE_MAX_PER_IP,
     HANDSHAKE_BURST_PER_IP,
     HANDSHAKE_RATE_PER_SECOND,
 )
-from hsync_rendezvous.ratelimit import TokenBucketLimiter
-from hsync_rendezvous.stats import NodeStats
+from hsync_rendezvous.core.ratelimit import TokenBucketLimiter
+from hsync_rendezvous.core.stats import NodeStats
 
 __all__ = ["ConnectionGuard"]
 

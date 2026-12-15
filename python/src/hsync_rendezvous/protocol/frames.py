@@ -16,7 +16,7 @@ from typing import Annotated, Literal
 
 # CID shape is the hsync-common SSOT (``hsync_common.models.event.CID_PATTERN``,
 # ``^[A-Za-z0-9]{21}$``), re-exported here because the daemon imports it from
-# ``hsync_rendezvous.protocol``. The ``rdv/1`` spec documents the same value;
+# ``hsync_rendezvous.protocol.frames``. The ``rdv/1`` spec documents the same value;
 # ``test_cid_pattern_matches_boot1_spec`` pins the two together.
 from hsync_common.endpoint import is_valid_endpoint_host
 from hsync_common.ids import CID_PATTERN
@@ -69,7 +69,7 @@ __all__ = [
 # Per-channel protocol version is the hsync-common SSOT
 # (``hsync_common.protocol.rendezvous.PROTOCOL_VERSION_RDV``): bump the suffix
 # there on any breaking change so both peers hard-fail instead of drifting.
-# Re-exported here for the daemon (``hsync_rendezvous.stats``).
+# Re-exported here for the daemon (``hsync_rendezvous.core.stats``).
 
 # hex(32 bytes) = 64 chars. Absent = open bucket. The token grammar and the
 # derivation live in the shared, protocol-neutral

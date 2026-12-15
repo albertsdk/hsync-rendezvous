@@ -33,7 +33,7 @@ from hsync_rendezvous.cli import (
     app,
     default_identity_path,
 )
-from hsync_rendezvous.handler import RendezvousConfigError
+from hsync_rendezvous.core.handler import RendezvousConfigError
 from hsync_rendezvous.lifecycle import restart_loop
 
 runner = CliRunner()
@@ -683,7 +683,7 @@ def test_resolve_identity_returns_none_for_ephemeral() -> None:
 def test_resolve_identity_rejects_identity_and_ephemeral() -> None:
     import pytest
 
-    from hsync_rendezvous.handler import RendezvousConfigError
+    from hsync_rendezvous.core.handler import RendezvousConfigError
 
     with pytest.raises(RendezvousConfigError, match="mutually exclusive"):
         _resolve_identity("id.pem", True, host="127.0.0.1", public_hosts=[])

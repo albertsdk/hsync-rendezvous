@@ -19,9 +19,9 @@ a source), and every frame dropped without a reply is counted by reason. That
 pair is what tells an operator whether a limit is clipping legitimate traffic and
 which one to re-size; no label ever carries a peer identity.
 
-Consumers: ``hsync_rendezvous.server`` (connection guard), ``hsync_rendezvous.handler``
-(registered peers and refusals), ``hsync_rendezvous.relay`` (relay refusals),
-``hsync_rendezvous.session`` (oversized-frame drops), ``hsync_rendezvous.metrics``
+Consumers: ``hsync_rendezvous.server`` (connection guard), ``hsync_rendezvous.core.handler``
+(registered peers and refusals), ``hsync_rendezvous.core.relay`` (relay refusals),
+``hsync_rendezvous.transport.session`` (oversized-frame drops), ``hsync_rendezvous.metrics``
 (exposition) and ``hsync_rendezvous.cli`` (the periodic sink and the banner).
 """
 
@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from typing import Literal, get_args
 
 from hsync_rendezvous import __version__
-from hsync_rendezvous.protocol import PROTOCOL_VERSION_RDV, RdvError
+from hsync_rendezvous.protocol.frames import PROTOCOL_VERSION_RDV, RdvError
 
 __all__ = [
     "DROP_REASONS",

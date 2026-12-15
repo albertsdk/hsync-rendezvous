@@ -18,15 +18,15 @@ from datetime import datetime
 
 import pytest
 
-from hsync_rendezvous import diagnostics
-from hsync_rendezvous.diagnostics import (
+from hsync_rendezvous.core import diagnostics
+from hsync_rendezvous.core.diagnostics import (
     configure_debug,
     debug_event,
     debug_log,
     error_event,
     warn_event,
 )
-from hsync_rendezvous.handler import RendezvousHandler
+from hsync_rendezvous.core.handler import RendezvousHandler
 
 CID = "A1b2C3d4E5f6G7h8I9j0K"
 FP = "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99"

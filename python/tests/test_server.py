@@ -19,7 +19,8 @@ from aioquic.asyncio.protocol import QuicConnectionProtocol
 from aioquic.quic.configuration import QuicConfiguration
 from pydantic import SecretStr
 
-from hsync_rendezvous.handler import RendezvousHandler
+from hsync_rendezvous.core.handler import RendezvousHandler
+from hsync_rendezvous.core.tokens import derive_bucket_token
 from hsync_rendezvous.server import (
     RDV_ALPN,
     ConnectionGuard,
@@ -29,7 +30,6 @@ from hsync_rendezvous.server import (
     start_server,
     start_servers,
 )
-from hsync_rendezvous.tokens import derive_bucket_token
 
 CID = "A1b2C3d4E5f6G7h8I9j0K"
 FP = "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99"
@@ -348,7 +348,7 @@ async def test_unexpected_session_failure_detail_is_debug_only(capsys, monkeypat
     """
     from collections import deque
 
-    from hsync_rendezvous import diagnostics
+    from hsync_rendezvous.core import diagnostics
 
     monkeypatch.setattr(diagnostics, "_dedup", {})
     monkeypatch.setattr(diagnostics, "_dedup_order", deque())

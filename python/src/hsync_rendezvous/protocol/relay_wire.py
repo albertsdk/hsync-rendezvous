@@ -10,7 +10,7 @@ from __future__ import annotations
 from hsync_common.streams import close_writer
 from pydantic import ValidationError
 
-from hsync_rendezvous.protocol import (
+from hsync_rendezvous.protocol.frames import (
     PROTOCOL_VERSION_RDV,
     RDV_FRAME_ADAPTER,
     RDV_RELAY_ERROR_ADAPTER,
@@ -24,7 +24,7 @@ from hsync_rendezvous.protocol import (
     RdvRelayOk,
     RdvRelayPing,
 )
-from hsync_rendezvous.streams import ByteWriter
+from hsync_rendezvous.protocol.streams import ByteWriter
 
 __all__ = [
     "close_writer",

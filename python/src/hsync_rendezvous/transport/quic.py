@@ -3,8 +3,8 @@
 A thin adapter around aioquic: the single QUIC/UDP listener, the mandatory
 RETRY + address-validation tokens (``retry`` aioquic flag), per-connection peer
 tracking (STUN-echo source) and the NDJSON-over-bidi-stream framing via the
-shared :mod:`hsync_rendezvous.session` loop. All business rules live in
-``hsync_rendezvous.handler.RendezvousHandler`` and are fully testable without
+shared :mod:`hsync_rendezvous.transport.session` loop. All business rules live in
+``hsync_rendezvous.core.handler.RendezvousHandler`` and are fully testable without
 sockets.
 """
 
@@ -21,19 +21,19 @@ from aioquic.quic.connection import QuicConnection
 from aioquic.quic.events import ConnectionTerminated, QuicEvent
 from hsync_common.protocol.rendezvous import RDV_ALPN, RDV_IDLE_TIMEOUT
 
-from hsync_rendezvous.diagnostics import debug_event
-from hsync_rendezvous.guard import ConnectionGuard
-from hsync_rendezvous.handler import RendezvousHandler
-from hsync_rendezvous.identity import NodeIdentity
-from hsync_rendezvous.limits import (
+from hsync_rendezvous.core.diagnostics import debug_event
+from hsync_rendezvous.core.guard import ConnectionGuard
+from hsync_rendezvous.core.handler import RendezvousHandler
+from hsync_rendezvous.core.identity import NodeIdentity
+from hsync_rendezvous.core.limits import (
     MAX_DATA_BYTES,
     MAX_RELAY_STREAMS_PER_CONNECTION,
     MAX_SESSIONS_PER_CONNECTION,
     MAX_STREAM_DATA_BYTES,
 )
-from hsync_rendezvous.session import serve_rdv_session
-from hsync_rendezvous.streams import Address, ByteReader, ByteWriter
-from hsync_rendezvous.stun import StunResponder
+from hsync_rendezvous.protocol.streams import Address, ByteReader, ByteWriter
+from hsync_rendezvous.transport.session import serve_rdv_session
+from hsync_rendezvous.transport.stun import StunResponder
 
 __all__ = [
     "RendezvousQuicProtocol",

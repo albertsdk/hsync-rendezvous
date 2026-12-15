@@ -45,15 +45,15 @@ they are code spans, not hyperlinks.
    (`warn`/`error`, decisions #36) and the opt-in peer-aware `--debug` sink
    (decision #25); without `--debug` nothing peer-related leaves memory.
 2. **RAM only**: the routing table lives in
-   `python/src/hsync_rendezvous/routing.py` and is never persisted. TTL 60 s,
+   `python/src/hsync_rendezvous/core/routing.py` and is never persisted. TTL 60 s,
    prune every 15 s, client refresh every 30 s. The data relay keeps the same
    promise: its listener/session state lives in
-   `python/src/hsync_rendezvous/relay.py`, RAM only, and only aggregate counters
+   `python/src/hsync_rendezvous/core/relay.py`, RAM only, and only aggregate counters
    exist (`--no-relay` makes the node discovery-only; ADR-0047).
 3. **Rigid schema**: every `rdv/1` frame model uses pydantic
    `extra="forbid"` — unknown/targeted fields make the frame invalid and it is
    silently dropped. The field domains are enforced too: `bucket_token` must be
-   64 lowercase hex characters (`BucketToken`, `protocol.py`), `connected`
+   64 lowercase hex characters (`BucketToken`, `protocol/frames.py`), `connected`
    is bounded to `0..2^53` (`CONNECTED_MAX`), `endpoints[].host` must be a
    dialable host (`EndpointHost` → `hsync_common.endpoint.is_valid_endpoint_host`)
    and `cert_fp` must normalize to a full SHA-256 digest (`CertificateFingerprint`
@@ -77,7 +77,7 @@ they are code spans, not hyperlinks.
    and a `refresh` never revives an expired record.
 6. **Bounded state**: the routing table, the rate-limiter key maps and the
    connection guard are capped from the host's RAM/CPU (`ResourceLimits`,
-   `resources.py`), so adversarial churn is answered with backpressure, never
+   `core/resources.py`), so adversarial churn is answered with backpressure, never
    unbounded growth (decisions #43/#49/#50). The table is capped globally, per
    bucket and per `(bucket, group)`, a `response` relays at most
    `MAX_RELAY_ENDPOINTS` endpoints per peer within `MAX_RESPONSE_BYTES`, and a

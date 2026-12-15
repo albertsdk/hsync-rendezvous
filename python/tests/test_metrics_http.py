@@ -18,13 +18,13 @@ from unittest.mock import MagicMock
 import pytest
 from pydantic import SecretStr
 
+from hsync_rendezvous.core.stats import NodeStats
 from hsync_rendezvous.metrics import (
     _MAX_CONNECTIONS,
     PROMETHEUS_CONTENT_TYPE,
     MetricsEndpoint,
     MetricsServer,
 )
-from hsync_rendezvous.stats import NodeStats
 
 TOKEN = "0f" * 32
 _AUTH = f"Authorization: Bearer {TOKEN}"

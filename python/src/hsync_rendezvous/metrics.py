@@ -1,6 +1,6 @@
 """Loopback-only, bearer-authenticated Prometheus exposition.
 
-The node exposes aggregate counters only (``hsync_rendezvous.stats``): no CID,
+The node exposes aggregate counters only (``hsync_rendezvous.core.stats``): no CID,
 bucket, IP or port, so the exposition keeps the no-log invariant. The responder
 is deliberately small and rigid instead of pulling in an HTTP framework \u2014 a
 metrics port must never become the widest attack surface of a public daemon, and
@@ -28,8 +28,8 @@ from hsync_common.protocol.rest import PROMETHEUS_CONTENT_TYPE, REST_METRICS_PAT
 from hsync_common.ratelimit import TokenBucketLimiter
 from pydantic import SecretStr
 
-from hsync_rendezvous.diagnostics import error_event
-from hsync_rendezvous.stats import NodeStats
+from hsync_rendezvous.core.diagnostics import error_event
+from hsync_rendezvous.core.stats import NodeStats
 
 __all__ = [
     "PROMETHEUS_CONTENT_TYPE",

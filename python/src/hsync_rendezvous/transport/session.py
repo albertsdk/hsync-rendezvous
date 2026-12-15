@@ -11,13 +11,13 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 
-from hsync_rendezvous.diagnostics import debug_enabled, debug_event, error_event
-from hsync_rendezvous.framing import FrameTooLarge, read_ndjson
-from hsync_rendezvous.handler import RendezvousHandler
-from hsync_rendezvous.limits import MAX_FRAME_BYTES
-from hsync_rendezvous.protocol import BucketProto
-from hsync_rendezvous.relay import PrefixedReader, RelayHandoff
-from hsync_rendezvous.streams import AdmissionHandle, ByteReader, ByteWriter
+from hsync_rendezvous.core.diagnostics import debug_enabled, debug_event, error_event
+from hsync_rendezvous.core.handler import RendezvousHandler
+from hsync_rendezvous.core.limits import MAX_FRAME_BYTES
+from hsync_rendezvous.core.relay import PrefixedReader, RelayHandoff
+from hsync_rendezvous.protocol.frames import BucketProto
+from hsync_rendezvous.protocol.framing import FrameTooLarge, read_ndjson
+from hsync_rendezvous.protocol.streams import AdmissionHandle, ByteReader, ByteWriter
 
 __all__ = ["serve_rdv_session"]
 

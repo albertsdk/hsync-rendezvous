@@ -17,7 +17,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from hsync_rendezvous.handler import RendezvousHandler
+from hsync_rendezvous.core.handler import RendezvousHandler
 from hsync_rendezvous.server import (
     MAX_FRAME_BYTES,
     RDV_ALPN,
@@ -27,7 +27,7 @@ from hsync_rendezvous.server import (
     make_identity,
     start_tcp_server,
 )
-from hsync_rendezvous.tcp import TcpListener
+from hsync_rendezvous.transport.tcp import TcpListener
 
 CID = "A1b2C3d4E5f6G7h8I9j0K"
 FP = "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99"
@@ -264,7 +264,7 @@ async def test_admission_refused_before_handshake() -> None:
 @pytest.mark.asyncio
 async def test_handshake_timeout_releases_admission(monkeypatch) -> None:
     """A connection that never completes the handshake is closed and its slot freed."""
-    import hsync_rendezvous.tcp as tcp_mod
+    import hsync_rendezvous.transport.tcp as tcp_mod
 
     monkeypatch.setattr(tcp_mod, "TCP_HANDSHAKE_TIMEOUT", 0.2)
     handler = RendezvousHandler(enforce_rate_limits=False)
@@ -309,7 +309,7 @@ async def test_oversized_frame_closes_the_session() -> None:
 @pytest.mark.asyncio
 async def test_idle_connection_is_reaped(monkeypatch) -> None:
     """A silent connection is dropped by the idle read timer."""
-    import hsync_rendezvous.tcp as tcp_mod
+    import hsync_rendezvous.transport.tcp as tcp_mod
 
     monkeypatch.setattr(tcp_mod, "RDV_IDLE_TIMEOUT", 0.2)
     handler = RendezvousHandler(enforce_rate_limits=False)
@@ -419,7 +419,7 @@ async def test_tcp_listener_reports_an_unexpected_session_failure(monkeypatch) -
     """The handshake/session edge must reach the always-on channel."""
     events: list[tuple[str, dict[str, object]]] = []
     monkeypatch.setattr(
-        "hsync_rendezvous.tcp.error_event",
+        "hsync_rendezvous.transport.tcp.error_event",
         lambda event, **fields: events.append((event, fields)),
     )
     listener = TcpListener(socket.socket(), lambda: object(), asyncio.get_running_loop())

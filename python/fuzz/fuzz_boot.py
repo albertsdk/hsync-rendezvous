@@ -45,8 +45,12 @@ from typing import Any
 from pydantic import SecretStr
 
 from hsync_rendezvous import upnp
-from hsync_rendezvous.handler import RendezvousHandler
-from hsync_rendezvous.tokens import derive_bucket_token, is_valid_bucket_token, verify_bucket_token
+from hsync_rendezvous.core.handler import RendezvousHandler
+from hsync_rendezvous.core.tokens import (
+    derive_bucket_token,
+    is_valid_bucket_token,
+    verify_bucket_token,
+)
 
 __all__ = [
     "PEER_IP",

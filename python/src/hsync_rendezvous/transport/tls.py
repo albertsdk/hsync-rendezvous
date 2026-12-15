@@ -15,7 +15,7 @@ import tempfile
 from hsync_common import ssl_utils
 from hsync_common.protocol.rendezvous import RDV_ALPN
 
-from hsync_rendezvous.identity import NodeIdentity
+from hsync_rendezvous.core.identity import NodeIdentity
 
 __all__ = ["build_tls_context"]
 
@@ -91,7 +91,7 @@ def build_tls_context(identity: NodeIdentity) -> ssl.SSLContext:
     elsewhere) because ``load_cert_chain`` takes a path, not bytes. TLS 1.2 and
     below are refused. The ALPN token is enforced on both sides of the handshake:
     Python's server-side ALPN does not abort a connection whose offer does not
-    overlap, so :class:`hsync_rendezvous.tcp.RendezvousTcpProtocol` closes one
+    overlap, so :class:`hsync_rendezvous.transport.tcp.RendezvousTcpProtocol` closes one
     whose ``selected_alpn_protocol()`` is not :data:`RDV_ALPN` (parity with the
     aioquic listener, which the handshake rejects).
     """

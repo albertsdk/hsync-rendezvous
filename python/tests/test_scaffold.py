@@ -10,7 +10,7 @@ import pytest
 from pydantic import ValidationError
 from rdv_response import RdvResponse
 
-from hsync_rendezvous.protocol import (
+from hsync_rendezvous.protocol.frames import (
     CAPACITY_MAX,
     CID_PATTERN,
     RdvAck,
@@ -37,9 +37,9 @@ def test_fixtures_match_boot1_models() -> None:
     assert RdvResponse.model_validate(_load_fixture("rendezvous-response.json"))
 
 
-from hsync_rendezvous.ratelimit import TokenBucketLimiter
-from hsync_rendezvous.routing import PeerRecord, RoutingTable
-from hsync_rendezvous.tokens import derive_bucket_token, verify_bucket_token
+from hsync_rendezvous.core.ratelimit import TokenBucketLimiter
+from hsync_rendezvous.core.routing import PeerRecord, RoutingTable
+from hsync_rendezvous.core.tokens import derive_bucket_token, verify_bucket_token
 
 CID = "A1b2C3d4E5f6G7h8I9j0K"
 

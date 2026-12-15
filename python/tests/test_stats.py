@@ -11,7 +11,7 @@ import re
 import time
 
 from hsync_rendezvous import __version__
-from hsync_rendezvous.stats import (
+from hsync_rendezvous.core.stats import (
     DROP_REASONS,
     LIMITERS,
     METRICS_OUTCOMES,

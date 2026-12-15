@@ -9,7 +9,7 @@ unauthenticated UDP request/reply pair is an amplification surface.
 
 Nothing here allocates per-request state beyond the fixed-size answer, and
 nothing touches aioquic: the QUIC listener answers STUN one layer above the
-per-connection protocol (see ``hsync_rendezvous.quic``).
+per-connection protocol (see ``hsync_rendezvous.transport.quic``).
 
 Consumers: ``hsync-rendezvous`` (QUIC/UDP listener), tests.
 """
@@ -22,15 +22,15 @@ from hsync_common.stun import STUN_HEADER_BYTES
 from hsync_common.stun import binding_response as _binding_response
 from hsync_common.stun import is_binding_request as _is_binding_request
 
-from hsync_rendezvous.diagnostics import debug_event
-from hsync_rendezvous.limits import (
+from hsync_rendezvous.core.diagnostics import debug_event
+from hsync_rendezvous.core.limits import (
     STUN_BURST_PER_IP,
     STUN_MAX_REQUEST_BYTES,
     STUN_MAX_TRACKED_IPS,
     STUN_RATE_PER_SECOND,
 )
-from hsync_rendezvous.ratelimit import TokenBucketLimiter
-from hsync_rendezvous.streams import Address, DatagramSender
+from hsync_rendezvous.core.ratelimit import TokenBucketLimiter
+from hsync_rendezvous.protocol.streams import Address, DatagramSender
 
 __all__ = [
     "STUN_HEADER_BYTES",

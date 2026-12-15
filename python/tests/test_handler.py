@@ -12,10 +12,10 @@ from unittest.mock import patch
 import pytest
 from pydantic import SecretStr
 
-from hsync_rendezvous import handler_policy
-from hsync_rendezvous.handler import RendezvousConfigError, RendezvousHandler
-from hsync_rendezvous.tokens import derive_bucket_token
-from hsync_rendezvous.wire import peer_fragment
+from hsync_rendezvous.core import handler_policy
+from hsync_rendezvous.core.handler import RendezvousConfigError, RendezvousHandler
+from hsync_rendezvous.core.tokens import derive_bucket_token
+from hsync_rendezvous.core.wire import peer_fragment
 
 CID = "A1b2C3d4E5f6G7h8I9j0K"
 CID2 = "abcdefghijklmnopqrstu"
@@ -74,8 +74,8 @@ def frozen_clock(now: float) -> Iterator[None]:
     host uptime (a freshly booted runner sees ``now`` in the future).
     """
     with (
-        patch("hsync_rendezvous.routing.time.monotonic", return_value=now),
-        patch("hsync_rendezvous.handler.time.monotonic", return_value=now),
+        patch("hsync_rendezvous.core.routing.time.monotonic", return_value=now),
+        patch("hsync_rendezvous.core.handler.time.monotonic", return_value=now),
     ):
         yield
 
@@ -522,7 +522,7 @@ def test_private_node_refuses_unkeyed_bucket_like_a_wrong_token() -> None:
 @pytest.mark.parametrize("frame_type", ["relay_connect", "relay_listen"])
 def test_relay_failures_charge_the_failed_token_budget(frame_type: str) -> None:
     """All relay frame kinds share the per-IP failed-token budget."""
-    from hsync_rendezvous.handler import BAD_TOKEN_IP_LIMIT
+    from hsync_rendezvous.core.handler import BAD_TOKEN_IP_LIMIT
 
     h = make_handler(private=True, keys={"shared": "kshared"})
     for index in range(BAD_TOKEN_IP_LIMIT):
@@ -547,7 +547,7 @@ def test_relay_failures_charge_the_failed_token_budget(frame_type: str) -> None:
 
 
 def test_private_node_failed_token_budget_still_applies() -> None:
-    from hsync_rendezvous.handler import BAD_TOKEN_IP_LIMIT
+    from hsync_rendezvous.core.handler import BAD_TOKEN_IP_LIMIT
 
     h = make_handler(private=True, keys={"shared": "kshared"})
     for _ in range(BAD_TOKEN_IP_LIMIT):  # the failed-token budget per IP
@@ -592,7 +592,7 @@ def test_private_node_without_keys_fails_fast() -> None:
 
 
 def test_query_rate_limited_per_ip_bucket_pair() -> None:
-    from hsync_rendezvous.handler import QUERY_PAIR_BURST
+    from hsync_rendezvous.core.handler import QUERY_PAIR_BURST
 
     h = make_handler()
     results = []
@@ -611,7 +611,7 @@ def test_query_rate_limited_per_ip_bucket_pair() -> None:
 
 
 def test_register_rate_limited_per_ip_bucket_pair() -> None:
-    from hsync_rendezvous.handler import REGISTER_PAIR_BURST
+    from hsync_rendezvous.core.handler import REGISTER_PAIR_BURST
 
     h = make_handler()
     for _ in range(REGISTER_PAIR_BURST):  # register/refresh per (IP, bucket)
@@ -625,7 +625,7 @@ def test_register_rate_limited_per_ip_bucket_pair() -> None:
 
 
 def test_bad_token_attempts_rate_limited_per_ip() -> None:
-    from hsync_rendezvous.handler import BAD_TOKEN_IP_LIMIT
+    from hsync_rendezvous.core.handler import BAD_TOKEN_IP_LIMIT
 
     h = make_handler(protected=("shared",))
     for _ in range(BAD_TOKEN_IP_LIMIT):  # the failed-token budget per IP
@@ -831,7 +831,7 @@ def test_malformed_frames_have_their_own_budget() -> None:
     starts from its own fresh budget.
     """
     h = make_handler()
-    from hsync_rendezvous.handler import PARSE_IP_BURST
+    from hsync_rendezvous.core.handler import PARSE_IP_BURST
 
     for _ in range(PARSE_IP_BURST):
         assert h.handle(b"{oops", peer_ip="10.0.0.9", peer_port=1) is None
@@ -846,7 +846,7 @@ def test_malformed_frames_have_their_own_budget() -> None:
 
 def test_generic_per_ip_admission_cap() -> None:
     h = make_handler()
-    from hsync_rendezvous.handler import OP_IP_BURST
+    from hsync_rendezvous.core.handler import OP_IP_BURST
 
     # ``leave`` frames are charged the aggregate admission budget and nothing
     # else, so this drains exactly one limiter.
@@ -882,7 +882,7 @@ def test_a_client_at_the_fastest_cadence_is_never_refused(monkeypatch) -> None:
     clock = _Clock()
     monkeypatch.setattr(ratelimit_mod.time, "monotonic", clock.monotonic)
     h = make_handler()
-    from hsync_rendezvous.handler import WINDOW_SECONDS
+    from hsync_rendezvous.core.handler import WINDOW_SECONDS
 
     for _ in range(int(WINDOW_SECONDS)):
         clock.now += 1.0
@@ -907,7 +907,7 @@ def test_a_nat_umbrella_is_served_without_refusals(monkeypatch) -> None:
     clock = _Clock()
     monkeypatch.setattr(ratelimit_mod.time, "monotonic", clock.monotonic)
     h = make_handler()
-    from hsync_rendezvous.handler import WINDOW_SECONDS
+    from hsync_rendezvous.core.handler import WINDOW_SECONDS
 
     start_burst = 8  # the client's documented cold-start query burst
     ip = "10.0.0.9"
@@ -955,8 +955,8 @@ def test_the_budgets_are_mutually_consistent() -> None:
     aggregate; and both per-(IP, bucket) budgets serve the fastest cadence a
     client may configure (one request per second of the window).
     """
-    from hsync_rendezvous import handler as h
-    from hsync_rendezvous import limits
+    from hsync_rendezvous.core import handler as h
+    from hsync_rendezvous.core import limits
 
     assert h.OP_IP_RATE_PER_SECOND <= limits.HANDSHAKE_RATE_PER_SECOND
     assert h.OP_IP_BURST <= limits.HANDSHAKE_BURST_PER_IP
@@ -976,7 +976,7 @@ def test_protected_bucket_without_key_fails_fast() -> None:
 
 
 def test_prune_removes_expired_records() -> None:
-    from hsync_rendezvous.routing import PeerRecord
+    from hsync_rendezvous.core.routing import PeerRecord
 
     h = make_handler()
     h.routing.upsert(
@@ -1002,7 +1002,7 @@ def test_handle_prunes_periodically() -> None:
     records would linger until the next real frame arrived, so a quiet bucket
     kept stale peers in memory (and the soak failed its convergence check).
     """
-    from hsync_rendezvous.routing import PeerRecord
+    from hsync_rendezvous.core.routing import PeerRecord
 
     h = make_handler()
 
@@ -1023,7 +1023,7 @@ def test_handle_prunes_periodically() -> None:
     # An already-expired record must be swept by the FIRST handle() (the
     # last_prune is None, so the first call always sweeps).
     add_expired("expired-first", 1000.0, "10.0.0.1")
-    with patch("hsync_rendezvous.handler.time.monotonic", return_value=2000.0):
+    with patch("hsync_rendezvous.core.handler.time.monotonic", return_value=2000.0):
         send(h, register_frame(cid=CID2), peer_ip="10.0.0.1", peer_port=1)
         assert h.routing.count() == 1  # "expired-first" swept, CID2 live
         # A second call within the same 15 s window must NOT re-sweep.
@@ -1035,7 +1035,7 @@ def test_handle_prunes_periodically() -> None:
     # which targets a different CID).
     add_expired("expired-between", 2010.0, "10.0.0.3")
     assert h.routing.count() == 3
-    with patch("hsync_rendezvous.handler.time.monotonic", return_value=2020.0):
+    with patch("hsync_rendezvous.core.handler.time.monotonic", return_value=2020.0):
         send(h, register_frame(cid=CID), peer_ip="10.0.0.4", peer_port=1)
     # "expired-between" swept by the interval prune; CID2 + CID remain.
     assert h.routing.count() == 2
@@ -1126,7 +1126,7 @@ def test_response_bytes_match_the_pydantic_serializer() -> None:
     from pydantic import TypeAdapter
     from rdv_response import RDV_RESPONSE_ADAPTER, RdvResponse
 
-    from hsync_rendezvous.protocol import Endpoint, RdvPeer
+    from hsync_rendezvous.protocol.frames import Endpoint, RdvPeer
 
     peers = [
         RdvPeer(
@@ -1155,14 +1155,14 @@ def test_ack_bytes_match_the_pydantic_serializer(monkeypatch) -> None:
     endpoint; this pins that envelope against ``RDV_ACK_ADAPTER`` so the wire
     format cannot drift.
     """
-    from hsync_rendezvous.protocol import (
+    from hsync_rendezvous.protocol.frames import (
         PROTOCOL_VERSION_RDV,
         RDV_ACK_ADAPTER,
         ObservedEndpoint,
         RdvAck,
     )
 
-    monkeypatch.setattr("hsync_rendezvous.handler._utc_now_z", lambda: "2026-10-09T10:00:00Z")
+    monkeypatch.setattr("hsync_rendezvous.core.handler._utc_now_z", lambda: "2026-10-09T10:00:00Z")
     h = make_handler()
     expected = RDV_ACK_ADAPTER.dump_json(
         RdvAck(
@@ -1276,7 +1276,7 @@ def test_token_authorized_source_may_replace_a_protected_record() -> None:
 
 def test_register_limit_is_isolated_per_source_ip() -> None:
     """One source cannot exhaust the registration budget of another in the same bucket."""
-    from hsync_rendezvous.handler import REGISTER_PAIR_BURST
+    from hsync_rendezvous.core.handler import REGISTER_PAIR_BURST
 
     h = make_handler()
     for _ in range(REGISTER_PAIR_BURST):
@@ -1290,7 +1290,7 @@ def test_register_limit_is_isolated_per_source_ip() -> None:
 
 def test_query_ip_cap_is_isolated_per_source() -> None:
     """The aggregate per-IP query cap throttles an enumerator, not its neighbours."""
-    from hsync_rendezvous.handler import QUERY_IP_BURST
+    from hsync_rendezvous.core.handler import QUERY_IP_BURST
 
     h = make_handler()
     # Distinct buckets so the per-(IP, bucket) limiter never triggers first: the
@@ -1305,7 +1305,7 @@ def test_query_ip_cap_is_isolated_per_source() -> None:
 
 def test_routing_table_cap_applies_backpressure() -> None:
     """The host-derived record cap refuses new keys instead of growing RAM."""
-    from hsync_rendezvous.resources import ResourceLimits
+    from hsync_rendezvous.core.resources import ResourceLimits
 
     limits = ResourceLimits(
         max_peer_records=2,
@@ -1370,7 +1370,7 @@ def test_refresh_never_revives_an_expired_record() -> None:
 
 def test_the_bucket_ceiling_cannot_be_rotated_around_with_group_names() -> None:
     """``group`` is registrant-chosen, so the per-bucket ceiling is the binding one."""
-    from hsync_rendezvous.resources import ResourceLimits
+    from hsync_rendezvous.core.resources import ResourceLimits
 
     limits = ResourceLimits(
         max_peer_records=10,
@@ -1399,7 +1399,7 @@ def test_the_bucket_ceiling_cannot_be_rotated_around_with_group_names() -> None:
 
 def test_pruning_releases_the_bucket_accounting_on_both_paths() -> None:
     """Both sweep paths (incremental and bulk rebuild) keep ``_per_bucket`` exact."""
-    from hsync_rendezvous.routing import PeerRecord, RoutingTable
+    from hsync_rendezvous.core.routing import PeerRecord, RoutingTable
 
     def record(cid: str, expires_at: float) -> PeerRecord:
         return PeerRecord(
@@ -1438,7 +1438,7 @@ def test_prune_mass_expiry_is_not_defeated_by_max_remove() -> None:
     O((k/budget)*n) instead of one O(n) pass; the background loop then stalled
     on a large table.
     """
-    from hsync_rendezvous.routing import PeerRecord, RoutingTable
+    from hsync_rendezvous.core.routing import PeerRecord, RoutingTable
 
     def record(cid: str, expires_at: float) -> PeerRecord:
         return PeerRecord(
@@ -1481,7 +1481,7 @@ def test_prune_mass_expiry_is_not_defeated_by_max_remove() -> None:
 
 def test_relayed_peer_endpoints_are_capped() -> None:
     """A register may advertise 16 candidates; the relay carries the first four."""
-    from hsync_rendezvous.protocol import MAX_RELAY_ENDPOINTS
+    from hsync_rendezvous.protocol.frames import MAX_RELAY_ENDPOINTS
 
     h = make_handler()
     endpoints = [
@@ -1498,7 +1498,7 @@ def test_relayed_peer_endpoints_are_capped() -> None:
 
 def test_a_response_stays_within_the_byte_budget() -> None:
     """Endpoint-heavy registrants cannot make one query emit an unbounded reply."""
-    from hsync_rendezvous.protocol import MAX_RESPONSE_BYTES
+    from hsync_rendezvous.protocol.frames import MAX_RESPONSE_BYTES
 
     h = make_handler()
     host = ".".join(["a" * 63] * 3)  # 191-char dialable DNS name

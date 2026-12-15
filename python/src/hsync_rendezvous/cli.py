@@ -53,11 +53,13 @@ from hsync_rendezvous.binding import (
 from hsync_rendezvous.binding import (
     ready_file_error_message as _ready_file_error_message,
 )
-from hsync_rendezvous.diagnostics import configure_debug, debug_log, error_event, warn_event
-from hsync_rendezvous.handler import (
+from hsync_rendezvous.core.diagnostics import configure_debug, debug_log, error_event, warn_event
+from hsync_rendezvous.core.handler import (
     RendezvousConfigError,
     RendezvousHandler,
 )
+from hsync_rendezvous.core.resources import ResourceLimits
+from hsync_rendezvous.core.stats import NodeStats
 from hsync_rendezvous.lifecycle import (
     prune_loop as _prune_loop,
 )
@@ -77,7 +79,6 @@ from hsync_rendezvous.lifecycle import (
     write_ready_file as _write_ready_file,
 )
 from hsync_rendezvous.metrics import MetricsEndpoint, MetricsServer
-from hsync_rendezvous.resources import ResourceLimits
 from hsync_rendezvous.server import (
     ConnectionGuard,
     IdentityError,
@@ -87,7 +88,6 @@ from hsync_rendezvous.server import (
     rotate_identity,
     rotation_hint,
 )
-from hsync_rendezvous.stats import NodeStats
 from hsync_rendezvous.systemd import (
     notify_available,
     notify_ready,

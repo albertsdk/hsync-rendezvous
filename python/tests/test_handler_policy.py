@@ -5,13 +5,13 @@
 
 from __future__ import annotations
 
-from hsync_rendezvous.handler_policy import (
+from hsync_rendezvous.core.handler_policy import (
     BAD_TOKEN_IP_LIMIT,
     PARSE_IP_BURST,
     AuthorizationPolicy,
     RequestRateLimits,
 )
-from hsync_rendezvous.tokens import derive_bucket_token
+from hsync_rendezvous.core.tokens import derive_bucket_token
 
 BUCKET = "shared"
 KEY = "kshared"

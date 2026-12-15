@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 
-from hsync_rendezvous.streams import ByteReader
+from hsync_rendezvous.protocol.streams import ByteReader
 
 __all__ = ["FrameTooLarge", "read_ndjson"]
 

@@ -13,12 +13,12 @@ from collections.abc import Sequence
 
 from aioquic.asyncio.server import QuicServer
 
-from hsync_rendezvous.diagnostics import warn_event
-from hsync_rendezvous.guard import ConnectionGuard
-from hsync_rendezvous.handler import RendezvousHandler
-from hsync_rendezvous.identity import NodeIdentity
+from hsync_rendezvous.core.diagnostics import warn_event
+from hsync_rendezvous.core.guard import ConnectionGuard
+from hsync_rendezvous.core.handler import RendezvousHandler
+from hsync_rendezvous.core.identity import NodeIdentity
 from hsync_rendezvous.server import start_servers, start_tcp_servers
-from hsync_rendezvous.tcp import TcpListener
+from hsync_rendezvous.transport.tcp import TcpListener
 
 __all__ = [
     "BindError",
