@@ -74,26 +74,11 @@ def _generate_identity(host: str, public_hosts: Sequence[str]) -> NodeIdentity:
     One constructor for every path (`make_identity`, first-use creation,
     rotation) so the subject, SANs and validity can never drift between them.
     """
-    key = ssl_utils.generate_ecdsa_private_key()
-    cert = ssl_utils.build_self_signed_certificate(
-        key,
-        subject_attrs=[x509.NameAttribute(NameOID.COMMON_NAME, "hsync-rendezvous")],
-        san_list=_sans_for(host, public_hosts),
-        validity_days=ssl_utils.SERVICE_CERT_VALIDITY_DAYS,
-        basic_constraints_ca=False,
+    cert, key = ssl_utils.generate_service_keypair(
+        [x509.NameAttribute(NameOID.COMMON_NAME, "hsync-rendezvous")],
+        _sans_for(host, public_hosts),
     )
     return NodeIdentity(certificate=cert, private_key=key)
-
-
-def _key_matches_certificate(certificate: x509.Certificate, private_key: PrivateKey) -> bool:
-    """True when ``private_key`` is the key behind ``certificate``'s public key.
-
-    Delegates to the shared service-identity model
-    (:func:`hsync_common.ssl_utils.public_keys_match`) so the rendezvous, the sync
-    server and their rotation commands cannot drift on how a mismatched pair is
-    detected.
-    """
-    return bool(ssl_utils.public_keys_match(certificate, private_key))
 
 
 def make_identity(host: str = "0.0.0.0", *, public_hosts: Sequence[str] = ()) -> NodeIdentity:
@@ -328,7 +313,7 @@ def _load_identity_file(identity_path: Path) -> NodeIdentity:
     finally:
         os.close(fd)
     cert, key = _parse_identity_bytes(data, identity_path)
-    if not _key_matches_certificate(cert, key):
+    if not ssl_utils.public_keys_match(cert, key):
         raise IdentityError(
             f"identity file {identity_path} private key does not match its certificate "
             f"(run '{rotation_hint(identity_path)}' to regenerate a consistent pair)"

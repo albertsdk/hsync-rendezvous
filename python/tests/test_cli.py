@@ -22,7 +22,6 @@ os.environ["COLUMNS"] = "120"
 from hsync_rendezvous.cli import (
     _check_stats_target,
     _install_shutdown_handlers,
-    _load_keys,
     _near_expiry_reason,
     _remove_ready_file,
     _resolve_identity,
@@ -35,6 +34,7 @@ from hsync_rendezvous.cli import (
 )
 from hsync_rendezvous.core.handler import RendezvousConfigError
 from hsync_rendezvous.lifecycle import restart_loop
+from hsync_rendezvous.secret_sources import load_keys
 
 runner = CliRunner()
 
@@ -102,7 +102,7 @@ def test_load_keys_from_fd() -> None:
     )
     os.close(write_fd)
     try:
-        keys = _load_keys(read_fd)
+        keys = load_keys(read_fd)
     finally:
         os.close(read_fd)
     assert set(keys) == {"shared", "home"}
@@ -115,21 +115,21 @@ def test_load_keys_ignores_blank_and_comments() -> None:
     os.write(write_fd, b"\n# only a comment\n")
     os.close(write_fd)
     try:
-        keys = _load_keys(read_fd)
+        keys = load_keys(read_fd)
     finally:
         os.close(read_fd)
     assert keys == {}
 
     # None / negative fd → empty mapping (no crash)
-    assert _load_keys(None) == {}
-    assert _load_keys(-1) == {}
+    assert load_keys(None) == {}
+    assert load_keys(-1) == {}
 
 
 def test_load_keys_refuses_stdout_and_stderr() -> None:
     """fd 1/2 are never a key source: passing stdout/stderr is a config error."""
     for bad in (1, 2):
         try:
-            _load_keys(bad)
+            load_keys(bad)
         except RendezvousConfigError:
             pass
         else:  # pragma: no cover - expected to raise
@@ -142,7 +142,7 @@ def test_load_keys_caps_the_fd_payload(tmp_path) -> None:
     A misrouted fd (a pipe held open, some random device) would otherwise stall
     startup or grow without bound: the cap fails fast instead.
     """
-    from hsync_rendezvous.cli import KEYS_FD_MAX_BYTES
+    from hsync_rendezvous.secret_sources import KEYS_FD_MAX_BYTES
 
     with tempfile.NamedTemporaryFile(dir=tmp_path, suffix=".keys", delete=False) as handle:
         handle.write(b"shared=9f2c4b6a8d0e1f3a5c7b9d1e3f5a7c9b\n" * 100_000)  # well past the cap
@@ -150,7 +150,7 @@ def test_load_keys_caps_the_fd_payload(tmp_path) -> None:
     fd = os.open(path, os.O_RDONLY)
     try:
         try:
-            _load_keys(fd)
+            load_keys(fd)
         except RendezvousConfigError:
             pass
         else:  # pragma: no cover - expected to raise
@@ -167,11 +167,11 @@ def test_load_keys_times_out_on_a_stuck_open_fd(monkeypatch) -> None:
     The write end stays open and silent, so the read would block forever without
     the bounded wait; the configuration error is raised instead.
     """
-    monkeypatch.setattr("hsync_rendezvous.cli.KEYS_FD_READ_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr("hsync_rendezvous.secret_sources.KEYS_FD_READ_TIMEOUT_SECONDS", 0.05)
     read_fd, write_fd = os.pipe()
     try:
         with pytest.raises(RendezvousConfigError, match="not received within"):
-            _load_keys(read_fd)
+            load_keys(read_fd)
     finally:
         os.close(read_fd)
         os.close(write_fd)
@@ -184,7 +184,7 @@ def test_load_keys_from_file(tmp_path) -> None:
         "shared=9f2c4b6a8d0e1f3a5c7b9d1e3f5a7c9b\n# operator comment\nhome=1a3c5e7f9b0d2f4a6c8e0b2d4f6a8c0e\n",
         encoding="utf-8",
     )
-    keys = _load_keys(None, str(path))
+    keys = load_keys(None, str(path))
     assert set(keys) == {"shared", "home"}
     assert keys["shared"].get_secret_value() == _KEY_SHARED
     assert keys["home"].get_secret_value() == _KEY_HOME
@@ -193,12 +193,12 @@ def test_load_keys_from_file(tmp_path) -> None:
 def test_load_keys_empty_file_means_open_mode(tmp_path) -> None:
     path = tmp_path / "group-keys"
     path.write_text("", encoding="utf-8")
-    assert _load_keys(None, str(path)) == {}
+    assert load_keys(None, str(path)) == {}
 
 
 def test_load_keys_missing_file_fails_fast(tmp_path) -> None:
     with pytest.raises(RendezvousConfigError, match="cannot open group keys file"):
-        _load_keys(None, str(tmp_path / "missing"))
+        load_keys(None, str(tmp_path / "missing"))
 
 
 def test_load_keys_fd_and_file_are_mutually_exclusive(tmp_path) -> None:
@@ -208,7 +208,7 @@ def test_load_keys_fd_and_file_are_mutually_exclusive(tmp_path) -> None:
     os.close(write_fd)
     try:
         with pytest.raises(RendezvousConfigError, match="mutually exclusive"):
-            _load_keys(read_fd, str(path))
+            load_keys(read_fd, str(path))
     finally:
         os.close(read_fd)
 
@@ -220,7 +220,7 @@ def test_load_keys_refuses_a_symlink(tmp_path) -> None:
     link = tmp_path / "link"
     link.symlink_to(real)
     with pytest.raises(RendezvousConfigError, match="symlink"):
-        _load_keys(None, str(link))
+        load_keys(None, str(link))
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
@@ -230,10 +230,10 @@ def test_load_keys_warns_on_loose_permissions(tmp_path, monkeypatch) -> None:
     path.chmod(0o644)
     events: list[tuple[str, dict]] = []
     monkeypatch.setattr(
-        "hsync_rendezvous.cli.warn_event",
+        "hsync_rendezvous.secret_sources.warn_event",
         lambda event, **fields: events.append((event, fields)),
     )
-    assert set(_load_keys(None, str(path))) == {"shared"}
+    assert set(load_keys(None, str(path))) == {"shared"}
     assert events and events[0][0] == "group keys file permissions are too open"
     assert events[0][1]["path"] == str(path)
 
@@ -246,20 +246,20 @@ def test_load_keys_accepts_a_group_readable_file(tmp_path, monkeypatch) -> None:
     path.chmod(0o640)
     events: list[tuple[str, dict]] = []
     monkeypatch.setattr(
-        "hsync_rendezvous.cli.warn_event",
+        "hsync_rendezvous.secret_sources.warn_event",
         lambda event, **fields: events.append((event, fields)),
     )
-    assert set(_load_keys(None, str(path))) == {"shared"}
+    assert set(load_keys(None, str(path))) == {"shared"}
     assert events == []
 
 
 def test_load_keys_file_caps_the_payload(tmp_path) -> None:
-    from hsync_rendezvous.cli import KEYS_FD_MAX_BYTES
+    from hsync_rendezvous.secret_sources import KEYS_FD_MAX_BYTES
 
     path = tmp_path / "group-keys"
     path.write_bytes(b"shared=9f2c4b6a8d0e1f3a5c7b9d1e3f5a7c9b\n" * 100_000)
     with pytest.raises(RendezvousConfigError, match="exceeded"):
-        _load_keys(None, str(path))
+        load_keys(None, str(path))
     assert KEYS_FD_MAX_BYTES > 0
 
 
@@ -272,7 +272,7 @@ def test_load_keys_rejects_duplicate_buckets() -> None:
     os.close(write_fd)
     try:
         with pytest.raises(RendezvousConfigError, match="duplicate group key for bucket 'shared'"):
-            _load_keys(read_fd)
+            load_keys(read_fd)
     finally:
         os.close(read_fd)
 
@@ -815,7 +815,7 @@ def test_group_key_below_the_strength_floor_fails_fast() -> None:
     os.close(write_fd)
     try:
         with pytest.raises(RendezvousConfigError, match="at least 32 characters"):
-            _load_keys(read_fd)
+            load_keys(read_fd)
     finally:
         os.close(read_fd)
 
@@ -824,14 +824,14 @@ def test_group_key_line_with_a_non_canonical_bucket_fails_fast(tmp_path) -> None
     path = tmp_path / "group-keys"
     path.write_text(f"not a bucket={_KEY_SHARED}\n", encoding="utf-8")
     with pytest.raises(RendezvousConfigError, match="invalid bucket name"):
-        _load_keys(None, str(path))
+        load_keys(None, str(path))
 
 
 def test_group_key_line_must_be_a_key_value_pair(tmp_path) -> None:
     path = tmp_path / "group-keys"
     path.write_text("shared\n", encoding="utf-8")
     with pytest.raises(RendezvousConfigError, match="malformed group key line"):
-        _load_keys(None, str(path))
+        load_keys(None, str(path))
 
 
 def test_keys_payload_must_be_utf8() -> None:
@@ -841,7 +841,7 @@ def test_keys_payload_must_be_utf8() -> None:
     os.close(write_fd)
     try:
         with pytest.raises(RendezvousConfigError, match="not valid UTF-8"):
-            _load_keys(read_fd)
+            load_keys(read_fd)
     finally:
         os.close(read_fd)
 

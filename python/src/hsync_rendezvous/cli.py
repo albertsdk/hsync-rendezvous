@@ -13,12 +13,10 @@ from __future__ import annotations
 import asyncio
 import os
 import re
-import select
 import signal
-import stat
 import sys
-import time
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -30,7 +28,6 @@ from hsync_common.constants import RDV_DEFAULT_PORT, RDV_PORT_SET
 from hsync_common.endpoint import parse_host_port, parse_port_list
 from hsync_common.net import is_loopback_host
 from hsync_common.path_validation import is_valid_bucket_name
-from hsync_common.protocol.rdv_tokens import MIN_GROUP_KEY_CHARS, validate_group_key
 from hsync_common.protocol.rest import REST_METRICS_PATH
 from hsync_common.state_paths import state_path
 from pydantic import SecretStr
@@ -79,6 +76,7 @@ from hsync_rendezvous.lifecycle import (
     write_ready_file as _write_ready_file,
 )
 from hsync_rendezvous.metrics import MetricsEndpoint, MetricsServer
+from hsync_rendezvous.secret_sources import load_keys, read_metrics_token
 from hsync_rendezvous.server import (
     ConnectionGuard,
     IdentityError,
@@ -157,15 +155,6 @@ _IDENTITY_EXPIRY_WARN_DAYS = 30
 # Shared help for the ``--identity`` option (declared identically by every
 # command that resolves the persisted identity file).
 _IDENTITY_HELP = "Path of the persisted identity file (default: the standard state path)."
-# Cap for the group-keys FD payload: anything bigger means the descriptor was
-# misrouted (or is stuck open).
-KEYS_FD_MAX_BYTES = 1 << 20
-# Bounded wall-clock budget for reading that payload. Keys are a handful of
-# short lines followed by EOF, so a descriptor that stays open without ever
-# returning EOF (a pipe held open, a misrouted device) must fail fast instead of
-# hanging startup. POSIX enforces it with select(); Windows only gets the byte
-# cap above (select() does not cover pipes/files there).
-KEYS_FD_READ_TIMEOUT_SECONDS = 5.0
 
 
 def default_identity_path() -> Path:
@@ -264,6 +253,77 @@ def _resolve_listeners(
 def _near_expiry_reason(days_left: int, identity_path: str) -> str:
     """Operator-facing reason with the exact rotation command for this identity."""
     return f"{days_left}d remaining; rotate with '{rotation_hint(identity_path)}'"
+
+
+@dataclass(frozen=True, slots=True)
+class _NodePlan:
+    """The resolved runtime configuration ``run`` hands to the event loop."""
+
+    host: str
+    ports: list[int]
+    udp: bool
+    tcp: bool
+    stun: bool
+    upnp: bool
+    ready_file: str | None
+    # ``None`` = ephemeral: the transport mints an in-memory identity.
+    identity: NodeIdentity | None
+    enforce_rate_limits: bool
+    limits: ResourceLimits
+    stats: NodeStats
+    metrics: MetricsEndpoint | None
+    stats_file: str | None
+    stats_interval: float
+
+
+def _startup_banner(
+    plan: _NodePlan,
+    *,
+    identity_path: str | None,
+    protected_buckets: Sequence[str],
+    private: bool,
+    keys_loaded: int,
+    ttl: int,
+    debug: bool,
+    relay_line: str,
+    stats_interval: int,
+) -> str:
+    """The startup summary printed on stdout (configuration only, never peer data)."""
+    if identity_path is not None:
+        identity_line = f"  identity  : {identity_path} (persisted)"
+    else:
+        identity_line = "  identity  : in-memory (ephemeral; clients cannot pin the fingerprint)"
+    # Single-port startup: hint at the multi-port option that makes the node
+    # reachable from a client network whose egress firewall blocks UDP 443.
+    multi_hint = (
+        " — add --listen-ports 443,53 for client-egress reachability"
+        if len(plan.ports) == 1
+        else ""
+    )
+    transport_label = "+".join(
+        name for name, enabled in (("QUIC/UDP", plan.udp), ("TLS/TCP", plan.tcp)) if enabled
+    )
+    limits = plan.limits
+    return (
+        f"hsync-rendezvous {__version__} — rdv/1, no-log, in-memory\n"
+        f"  listener : {plan.host}:{','.join(map(str, plan.ports))} "
+        f"({transport_label}, TLS 1.3){multi_hint}\n"
+        f"{identity_line}\n"
+        f"  protected buckets: {', '.join(protected_buckets) or '(none)'}\n"
+        f"  mode      : {'private (every frame needs a bucket_token)' if private else 'open'}\n"
+        f"  group keys loaded: {keys_loaded}\n"
+        f"  ttl       : {ttl}s\n"
+        f"  limits    : <= {limits.max_peer_records} peers "
+        f"(<= {limits.max_records_per_bucket}/bucket), "
+        f"<= {limits.max_active_connections} connections (host-derived)\n"
+        f"  debug     : {'on (full operation log incl. peer identity, stderr only)' if debug else 'off (in-memory only)'}\n"
+        f"  rate limit: {'enabled' if plan.enforce_rate_limits else 'disabled'}\n"
+        f"  upnp      : {'enabled (zero-touch)' if plan.upnp else 'disabled'}\n"
+        f"  relay     : {relay_line}\n"
+        f"  stun      : {'enabled (udp endpoint discovery)' if plan.stun else 'disabled'}\n"
+        f"  metrics   : {_metrics_display(plan.metrics)}\n"
+        f"  stats     : {plan.stats_file or '(off)'} every {stats_interval}s"
+    )
 
 
 @app.command()
@@ -543,7 +603,7 @@ def run(
             raise RendezvousConfigError("--metrics-port must be between 1 and 65535")
         if not 1 <= stats_interval <= 3600:
             raise RendezvousConfigError("--stats-interval must be between 1 and 3600")
-        keys = _load_keys(keys_fd, keys_file)
+        keys = load_keys(keys_fd, keys_file)
         protected_buckets = _resolve_protected_buckets(protected_bucket)
         handler = RendezvousHandler(
             protected_buckets=protected_buckets,
@@ -580,71 +640,51 @@ def run(
     loop_runner = _uvloop_runner() or asyncio.run
     _install_shutdown_handlers()
 
-    if node_identity is not None:
-        identity_path_display = identity or str(default_identity_path())
-        identity_line = f"  identity  : {identity_path_display} (persisted)"
-    else:
-        identity_line = "  identity  : in-memory (ephemeral; clients cannot pin the fingerprint)"
-    # Single-port startup: hint at the multi-port option that makes the node
-    # reachable from a client network whose egress firewall blocks UDP 443.
-    multi_hint = (
-        " — add --listen-ports 443,53 for client-egress reachability"
-        if len(resolved_ports) == 1
-        else ""
+    identity_path_display = (
+        (identity or str(default_identity_path())) if node_identity is not None else None
     )
-    transport_label = "+".join(
-        name for name, enabled in (("QUIC/UDP", udp), ("TLS/TCP", tcp)) if enabled
+    plan = _NodePlan(
+        host=resolved_host,
+        ports=resolved_ports,
+        udp=udp,
+        tcp=tcp,
+        stun=stun,
+        upnp=upnp,
+        ready_file=ready_file,
+        identity=node_identity,
+        enforce_rate_limits=not no_rate_limit,
+        limits=limits,
+        stats=stats,
+        metrics=metrics_endpoint,
+        stats_file=stats_file,
+        stats_interval=float(stats_interval),
     )
-    banner = (
-        f"hsync-rendezvous {__version__} — rdv/1, no-log, in-memory\n"
-        f"  listener : {resolved_host}:{','.join(map(str, resolved_ports))} "
-        f"({transport_label}, TLS 1.3){multi_hint}\n"
-        f"{identity_line}\n"
-        f"  protected buckets: {', '.join(protected_buckets) or '(none)'}\n"
-        f"  mode      : {'private (every frame needs a bucket_token)' if private else 'open'}\n"
-        f"  group keys loaded: {len(keys)}\n"
-        f"  ttl       : {ttl}s\n"
-        f"  limits    : <= {limits.max_peer_records} peers "
-        f"(<= {limits.max_records_per_bucket}/bucket), "
-        f"<= {limits.max_active_connections} connections (host-derived)\n"
-        f"  debug     : {'on (full operation log incl. peer identity, stderr only)' if debug else 'off (in-memory only)'}\n"
-        f"  rate limit: {'disabled' if no_rate_limit else 'enabled'}\n"
-        f"  upnp      : {'enabled (zero-touch)' if upnp else 'disabled'}\n"
-        f"  relay     : {_relay_display(relay, relay_bandwidth, relay_session_bytes, relay_idle_timeout)}\n"
-        f"  stun      : {'enabled (udp endpoint discovery)' if stun else 'disabled'}\n"
-        f"  metrics   : {_metrics_display(metrics_endpoint)}\n"
-        f"  stats     : {stats_file or '(off)'} every {stats_interval}s"
+    typer.echo(
+        _startup_banner(
+            plan,
+            identity_path=identity_path_display,
+            protected_buckets=protected_buckets,
+            private=private,
+            keys_loaded=len(keys),
+            ttl=ttl,
+            debug=debug,
+            relay_line=_relay_display(
+                relay, relay_bandwidth, relay_session_bytes, relay_idle_timeout
+            ),
+            stats_interval=stats_interval,
+        )
     )
-    typer.echo(banner)
 
-    if node_identity is not None:
+    if node_identity is not None and identity_path_display is not None:
         days_left = (node_identity.expires_at - datetime.now(UTC)).days
         if days_left <= _IDENTITY_EXPIRY_WARN_DAYS:
             warn_event(
                 "identity certificate near expiry",
-                path=str(identity_path_display),
+                path=identity_path_display,
                 reason=_near_expiry_reason(days_left, identity_path_display),
             )
     try:
-        loop_runner(
-            _async_main(
-                resolved_host,
-                resolved_ports,
-                handler,
-                upnp,
-                ready_file,
-                identity=node_identity,
-                enforce_rate_limits=not no_rate_limit,
-                limits=limits,
-                stats=stats,
-                metrics=metrics_endpoint,
-                stats_file=stats_file,
-                stats_interval=float(stats_interval),
-                udp=udp,
-                tcp=tcp,
-                stun=stun,
-            )
-        )
+        loop_runner(_async_main(handler, plan))
     except (KeyboardInterrupt, asyncio.CancelledError):
         pass  # graceful shutdown: transport closed in _async_main's finally
     except BindError as exc:
@@ -773,50 +813,92 @@ async def _bind_transports(
     return servers, bound_ports, resolved_identity, bind_errors
 
 
-async def _async_main(
-    host: str,
-    ports: list[int],
+def _start_background_tasks(
+    plan: _NodePlan,
     handler: RendezvousHandler,
-    upnp: bool,
-    ready_file: str | None = None,
-    *,
-    identity: NodeIdentity | None = None,
-    enforce_rate_limits: bool = True,
-    limits: ResourceLimits | None = None,
-    stats: NodeStats | None = None,
-    metrics: MetricsEndpoint | None = None,
-    stats_file: str | None = None,
-    stats_interval: float = 15.0,
-    udp: bool = True,
-    tcp: bool = True,
-    stun: bool = True,
+    connection_guard: ConnectionGuard | None,
+    bound_ports: Sequence[int],
+    tasks: list[asyncio.Task],
+    upnp_managers: list[UpnpManager],
 ) -> None:
-    # The handler owns the aggregate counters; the guard and the exposition share
-    # that instance so every sink reports the same numbers.
-    stats = stats if stats is not None else handler.stats
+    """Start the supervised maintenance loops (prune, stats, watchdog, UPnP).
+
+    Appends to the caller's lists as it goes, so the teardown also cancels
+    what started before a failure.
+    """
+    tasks.append(
+        asyncio.create_task(_restart_loop("prune", lambda: _prune_loop(handler, connection_guard)))
+    )
+    if plan.stats_file is not None or notify_available():
+        tasks.append(
+            asyncio.create_task(
+                _restart_loop(
+                    "stats",
+                    lambda: _stats_loop(plan.stats, plan.stats_file, plan.stats_interval),
+                )
+            )
+        )
+    watchdog = watchdog_interval()
+    if watchdog is not None:
+        tasks.append(
+            asyncio.create_task(_restart_loop("watchdog", lambda: _watchdog_loop(watchdog)))
+        )
+    if plan.upnp:
+        # One mapping per (bound port, enabled transport): every offered door
+        # must also be mapped on the router, not just the first. A client may
+        # reach the node on any of them (e.g. 53 when its egress firewall
+        # blocks UDP 443), so a single mapping would leave the extra doors
+        # unreachable from the WAN. A disabled transport is never mapped.
+        mapping_protocols = tuple(
+            name for name, enabled in (("UDP", plan.udp), ("TCP", plan.tcp)) if enabled
+        )
+        for port in bound_ports:
+            manager = UpnpManager(port, protocols=mapping_protocols)
+            upnp_managers.append(manager)
+            tasks.append(asyncio.create_task(_restart_loop("upnp", partial(manager.run))))
+
+
+async def _start_metrics(endpoint: MetricsEndpoint, stats: NodeStats) -> MetricsServer:
+    """Bind the loopback /metrics listener, mapping a bind failure to exit 3."""
+    try:
+        return await MetricsServer.start(endpoint=endpoint, stats=stats)
+    except OSError as exc:
+        raise BindError(
+            endpoint.host,
+            endpoint.port,
+            _errno_from(exc),
+            what="the metrics listener",
+            port_flag="--metrics-port <PORT>",
+            port_example="--metrics-port 9001",
+            bind_advice="The endpoint only listens on a loopback address (--metrics-host).",
+        ) from exc
+
+
+async def _async_main(handler: RendezvousHandler, plan: _NodePlan) -> None:
+    """Bind the listeners, announce readiness and serve until cancelled."""
     # The connection guard is the transport-level twin of the frame rate
     # limits: per-IP handshake budget, per-IP cap and a process-wide cap on
     # open connections, all sized from the host resources. Disabled together
-    # with the frame limits by --no-rate-limit (the benchmark seam).
-    guard_limits = limits if limits is not None else ResourceLimits.detect()
+    # with the frame limits by --no-rate-limit (the benchmark seam). It shares
+    # the handler's counters so every sink reports the same numbers.
     connection_guard = (
         ConnectionGuard(
-            active_max=guard_limits.max_active_connections_per_ip,
-            global_max=guard_limits.max_active_connections,
-            stats=stats,
+            active_max=plan.limits.max_active_connections_per_ip,
+            global_max=plan.limits.max_active_connections,
+            stats=plan.stats,
         )
-        if enforce_rate_limits
+        if plan.enforce_rate_limits
         else None
     )
     servers, bound_ports, resolved_identity, bind_errors = await _bind_transports(
-        host=host,
-        ports=ports,
+        host=plan.host,
+        ports=plan.ports,
         handler=handler,
-        identity=identity,
+        identity=plan.identity,
         connection_guard=connection_guard,
-        udp=udp,
-        tcp=tcp,
-        stun=stun,
+        udp=plan.udp,
+        tcp=plan.tcp,
+        stun=plan.stun,
     )
     if not servers:
         # Nothing bound on any enabled transport: fail exactly as the
@@ -826,9 +908,10 @@ async def _async_main(
     unique_ports = list(dict.fromkeys(bound_ports))
     bound_display = ",".join(str(p) for p in unique_ports)
     typer.echo(
-        f"  running   : {host}:{bound_display} — cert fingerprint {resolved_identity.fingerprint}"
+        f"  running   : {plan.host}:{bound_display} — cert fingerprint "
+        f"{resolved_identity.fingerprint}"
     )
-    debug_log(f"listeners bound {host}:{bound_display}")
+    debug_log(f"listeners bound {plan.host}:{bound_display}")
 
     tasks: list[asyncio.Task] = []
     upnp_managers: list[UpnpManager] = []
@@ -837,64 +920,20 @@ async def _async_main(
     # path (another instance, a stale file) is left untouched on every exit path.
     ready_written = False
     try:
-        if metrics is not None:
+        if plan.metrics is not None:
             # Bound before READY: a service manager must never see the unit active
             # while the endpoint the operator asked for is unreachable.
-            try:
-                metrics_server = await MetricsServer.start(endpoint=metrics, stats=stats)
-            except OSError as exc:
-                raise BindError(
-                    metrics.host,
-                    metrics.port,
-                    _errno_from(exc),
-                    what="the metrics listener",
-                    port_flag="--metrics-port <PORT>",
-                    port_example="--metrics-port 9001",
-                    bind_advice="The endpoint only listens on a loopback address (--metrics-host).",
-                ) from exc
-        if ready_file:
-            _write_ready_file(ready_file)
+            metrics_server = await _start_metrics(plan.metrics, plan.stats)
+        if plan.ready_file:
+            _write_ready_file(plan.ready_file)
             ready_written = True
-            debug_log(f"readiness written to {ready_file}")
+            debug_log(f"readiness written to {plan.ready_file}")
 
         # Readiness for the service manager: the same condition as the ready
         # file (every requested listener bound), so a Type=notify start waits
         # for the socket the clients actually use.
-        notify_ready(stats.status_text())
-
-        tasks.append(
-            asyncio.create_task(
-                _restart_loop("prune", lambda: _prune_loop(handler, connection_guard))
-            )
-        )
-        if stats_file is not None or notify_available():
-            tasks.append(
-                asyncio.create_task(
-                    _restart_loop(
-                        "stats",
-                        lambda: _stats_loop(stats, stats_file, stats_interval),
-                    )
-                )
-            )
-        watchdog = watchdog_interval()
-        if watchdog is not None:
-            tasks.append(
-                asyncio.create_task(_restart_loop("watchdog", lambda: _watchdog_loop(watchdog)))
-            )
-        if upnp:
-            # One mapping per (bound port, enabled transport): every offered door
-            # must also be mapped on the router, not just the first. A client may
-            # reach the node on any of them (e.g. 53 when its egress firewall
-            # blocks UDP 443), so a single mapping would leave the extra doors
-            # unreachable from the WAN. A disabled transport is never mapped.
-            mapping_protocols = tuple(
-                name for name, enabled in (("UDP", udp), ("TCP", tcp)) if enabled
-            )
-            for port in unique_ports:
-                manager = UpnpManager(port, protocols=mapping_protocols)
-                upnp_managers.append(manager)
-                tasks.append(asyncio.create_task(_restart_loop("upnp", partial(manager.run))))
-
+        notify_ready(plan.stats.status_text())
+        _start_background_tasks(plan, handler, connection_guard, unique_ports, tasks, upnp_managers)
         await asyncio.Future()  # serve forever
     finally:
         # The stop is intentional and bounded: announce it before the transports
@@ -914,131 +953,8 @@ async def _async_main(
         await asyncio.gather(*tasks, return_exceptions=True)
         for manager in upnp_managers:
             await manager.close()
-        if ready_written and ready_file:
-            _remove_ready_file(ready_file)
-
-
-def _resolve_secret(
-    fd: int | None,
-    file: str | None,
-    *,
-    what: str,
-    fd_flag: str,
-    file_flag: str,
-    fd_source: str,
-) -> tuple[str, str] | None:
-    """Resolve one startup secret from a descriptor or an operator-managed file.
-
-    ``fd`` and ``file`` are mutually exclusive, and both are then read with the
-    same transport policy: stdout/stderr rejection, symlink and non-file
-    refusal, bounded read. Returns ``(raw_text, source_label)``, or ``None``
-    when no source is supplied at all. ``what`` names the secret in every
-    message and ``fd_flag``/``file_flag`` the flags in the rejection messages.
-    """
-    if fd is not None and file is not None:
-        raise RendezvousConfigError(f"{fd_flag} and {file_flag} are mutually exclusive")
-    if file is not None:
-        return _read_secret_file(file, what=what), f"file {file}"
-    if fd is None or fd < 0:
-        return None
-    _reject_std_secret_fd(fd, what=what, example=fd_flag)
-    return _read_fd(fd, source=fd_source, what=what), fd_source
-
-
-def _load_keys(keys_fd: int | None, keys_file: str | None = None) -> dict[str, SecretStr]:
-    """Load 'bucket=<hex-key>' lines from a descriptor or an operator file.
-
-    ``--keys-fd`` is the preferred source on POSIX service managers: the key
-    payload never has a path inside the sandbox that the process could reopen.
-    ``--keys-file`` is the portable alternative (a Windows service cannot
-    inherit an arbitrary descriptor): the file is read once at startup and
-    never written. With neither, the node runs open (no group keys).
-    """
-    resolved = _resolve_secret(
-        keys_fd,
-        keys_file,
-        what="group keys",
-        fd_flag="--keys-fd",
-        file_flag="--keys-file",
-        fd_source="--keys-fd",
-    )
-    if resolved is None:
-        return {}
-    return _parse_keys(resolved[0])
-
-
-def _reject_std_secret_fd(fd: int, *, what: str, example: str) -> None:
-    """Refuse stdout/stderr as a secret source (a misrouted descriptor)."""
-    if fd in (1, 2):
-        raise RendezvousConfigError(
-            f"refusing to read {what} from fd {fd} (stdout/stderr); "
-            f"pass the descriptor of the actual secret file (e.g. {example})"
-        )
-
-
-def _read_secret_file(path: str, *, what: str) -> str:
-    """Read an operator-managed secret file once (symlink and non-files refused).
-
-    ``what`` names the secret in the messages ("group keys", "the metrics
-    token"); the transport policy is shared and the strength rules stay with the
-    caller, so both secrets are read with the same guarantees.
-    """
-    target = Path(path)
-    if target.is_symlink():
-        raise RendezvousConfigError(f"refusing to read {what} from symlink {path}")
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-    try:
-        fd = os.open(target, flags)
-    except OSError as exc:
-        raise RendezvousConfigError(f"cannot open {what} file {path}: {exc.strerror}") from exc
-    try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode):
-            raise RendezvousConfigError(f"{what} source {path} is not a regular file")
-        mode = stat.S_IMODE(info.st_mode)
-        if mode & 0o037:
-            # Group-write/execute or any world access is a real secret-handling
-            # defect; 0640 (group read) is accepted for service accounts. The
-            # file is the operator's (not peer data): warn on the always-on
-            # channel and keep serving instead of refusing a working deployment.
-            warn_event(
-                f"{what} file permissions are too open",
-                path=str(path),
-                reason=f"mode {oct(mode)}; restrict it to 0600 or 0640",
-            )
-        return _read_fd(fd, source=f"file {path}", what=what)
-    finally:
-        os.close(fd)
-
-
-def _read_token(token_fd: int | None, token_file: str | None) -> str:
-    """Read the single-line metrics bearer token from its descriptor or file."""
-    resolved = _resolve_secret(
-        token_fd,
-        token_file,
-        what="the metrics token",
-        fd_flag="--metrics-token-fd",
-        file_flag="--metrics-token-file",
-        fd_source="--metrics-token-fd",
-    )
-    if resolved is None:
-        raise RendezvousConfigError(
-            "the metrics endpoint requires a bearer token: pass --metrics-token-fd "
-            "(a systemd credential) or --metrics-token-file"
-        )
-    raw, source = resolved
-    lines = [line.strip() for line in raw.splitlines() if line.strip()]
-    if len(lines) != 1:
-        raise RendezvousConfigError(f"{source} must hold exactly one line: the bearer token")
-    token = lines[0]
-    if len(token) < MIN_GROUP_KEY_CHARS:
-        # The token is the endpoint's only authorization, so it keeps the same
-        # strength floor as a group key: it is the only entropy behind it.
-        raise RendezvousConfigError(
-            f"the metrics token must be at least {MIN_GROUP_KEY_CHARS} characters "
-            f"(got {len(token)}); mint one with: openssl rand -hex 32"
-        )
-    return token
+        if ready_written and plan.ready_file:
+            _remove_ready_file(plan.ready_file)
 
 
 def _resolve_metrics(
@@ -1071,7 +987,7 @@ def _resolve_metrics(
     # poisoned hosts/resolver entry and move the plain-HTTP endpoint off loopback.
     bind_host = "127.0.0.1" if host.strip().lower() == "localhost" else host
     return MetricsEndpoint(
-        host=bind_host, port=port, token=SecretStr(_read_token(token_fd, token_file))
+        host=bind_host, port=port, token=SecretStr(read_metrics_token(token_fd, token_file))
     )
 
 
@@ -1100,44 +1016,6 @@ def _check_stats_target(path: str) -> None:
             f"--stats-file {path}: directory {parent} does not exist (create it, or "
             "point the flag at a writable directory)"
         )
-
-
-def _parse_keys(raw: str) -> dict[str, SecretStr]:
-    """Parse 'bucket=<hex-key>' lines (comments and blank lines ignored).
-
-    Both halves are validated with their SSOT: the bucket name must be a
-    canonical HSYNC bucket (otherwise the key could never authorize a wire
-    frame) and the key must meet :func:`validate_group_key`'s strength floor
-    (it is the bucket token's only entropy). A bucket may appear only once, and a
-    malformed line is a configuration error rather than a silent skip.
-    """
-    keys: dict[str, SecretStr] = {}
-    for line_number, raw_line in enumerate(raw.splitlines(), start=1):
-        line = raw_line.strip()
-        if not line or line.startswith("#"):
-            continue
-        bucket, _, key = line.partition("=")
-        bucket = bucket.strip()
-        key = key.strip()
-        if not bucket or not key:
-            raise RendezvousConfigError(
-                f"malformed group key line {line_number}: expected 'bucket=<hex-key>'"
-            )
-        if not is_valid_bucket_name(bucket):
-            raise RendezvousConfigError(
-                f"invalid bucket name {bucket!r} on line {line_number} "
-                "(a canonical HSYNC bucket name is required)"
-            )
-        try:
-            validate_group_key(key)
-        except ValueError as exc:
-            raise RendezvousConfigError(f"{exc} (line {line_number})") from exc
-        if bucket in keys:
-            raise RendezvousConfigError(
-                f"duplicate group key for bucket {bucket!r} (line {line_number})"
-            )
-        keys[bucket] = SecretStr(key)
-    return keys
 
 
 def _resolve_protected_buckets(cli_values: Sequence[str]) -> list[str]:
@@ -1169,63 +1047,6 @@ def _resolve_protected_buckets(cli_values: Sequence[str]) -> list[str]:
         if bucket not in protected:
             protected.append(bucket)
     return protected
-
-
-def _read_fd(fd: int, *, source: str, what: str) -> str:
-    """Read all bytes from an integer file descriptor, bounded in size and time.
-
-    The total payload is bounded (a secret is finitely many short lines) and,
-    on POSIX, the wait is bounded in time too: a descriptor that never returns
-    EOF (a misrouted stdin, a pipe held open) fails fast instead of stalling
-    startup or growing without bound. On Windows ``select`` does not cover
-    pipes/files, so there only the byte cap applies. ``source`` labels the
-    descriptor in the messages, ``what`` names the secret.
-    """
-    chunks: list[bytes] = []
-    total = 0
-    deadline = time.monotonic() + KEYS_FD_READ_TIMEOUT_SECONDS
-    while True:
-        if not _fd_readable_before(fd, deadline):
-            raise RendezvousConfigError(
-                f"{what} not received within {KEYS_FD_READ_TIMEOUT_SECONDS:g}s on {source}: "
-                "the descriptor must present whole, short lines and then EOF"
-            )
-        chunk = os.read(fd, 4096)
-        if not chunk:
-            break
-        total += len(chunk)
-        if total > KEYS_FD_MAX_BYTES:
-            raise RendezvousConfigError(
-                f"{what} payload exceeded {KEYS_FD_MAX_BYTES} bytes on {source}: "
-                "the descriptor must present whole, short lines and EOF"
-            )
-        chunks.append(chunk)
-    try:
-        return b"".join(chunks).decode("utf-8")
-    except UnicodeDecodeError as exc:
-        # A mangled secret byte would silently change the derived value, so a
-        # non-UTF-8 source is a configuration error instead of substituted text.
-        raise RendezvousConfigError(f"{what} on {source} are not valid UTF-8") from exc
-
-
-def _fd_readable_before(fd: int, deadline: float) -> bool:
-    """Whether ``fd`` reports readable before ``deadline`` (best effort).
-
-    A selectable descriptor (a pipe, a socket, a regular file on POSIX) is waited
-    on with ``select``; a timeout returns ``False``. On Windows, and for any
-    descriptor ``select`` cannot cover, it reports ready so the byte cap — not a
-    timer — bounds the read.
-    """
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        return False
-    if os.name == "nt":
-        return True
-    try:
-        readable, _, _ = select.select([fd], [], [], remaining)
-    except (OSError, ValueError):
-        return True
-    return bool(readable)
 
 
 def _uvloop_runner() -> Callable[..., Any] | None:

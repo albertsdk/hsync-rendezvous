@@ -98,7 +98,7 @@ excluded from the union: they are never validated on the input path.
 | `BUCKET_TOKEN_LEN` | `protocol/frames.py` | 64 (lowercase hex = `hex(32 bytes)`), derived as `HMAC-SHA256(key, "rdv/1" || bucket)[:32]` |
 | `BucketProto` | `protocol/frames.py` | `Literal["tcp", "udp"]` |
 | `CAPACITY_MAX` | `hsync_common/protocol/rendezvous.py` (re-exported by `protocol/frames.py`) | 32 — upper bound of the advisory `capacity` hint (`0` = not a seeder); mirrors `serve_slots` |
-| `CONNECTED_MAX` | `protocol/frames.py` | `2^53` — upper bound of the advisory `connected` count (inside the exactly-representable integer range of a JSON number) |
+| `CONNECTED_MAX` | `hsync_common/protocol/rendezvous.py` (re-exported by `protocol/frames.py`) | `2^53` — upper bound of the advisory `connected` count (inside the exactly-representable integer range of a JSON number) |
 | `EPOCH_MAX` | `protocol/frames.py` | `2^53` — upper bound of the leadership term `epoch` (a Lamport counter, never a timestamp) |
 | `RDV_DEFAULT_PORT` | imported from `hsync_common.constants` (rendezvous `cli.py` default; client bare-host default) | `443` — default UDP listener port (spec §Transport); single SSOT shared with `hsync-client` |
 | `RDV_PORT_SET` | imported from `hsync_common.constants` (rendezvous `--ports` recommended value; client `HSYNC_RENDEZVOUS_PORTS` fallback) | `(443, 53)` — ordered recommended reachability set (canonical QUIC then DNS); see decision 57 |

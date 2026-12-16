@@ -170,7 +170,6 @@ class NodeStats:
     started_at: float = field(default_factory=time.time)
     connections_current: int = 0
     connections_peak: int = 0
-    connections_peak_at: float = 0.0
     connections_total: int = 0
     # Per-transport open-connection levels and their totals (closed set:
     # ``quic``/``tcp``). The ``connections_*`` fields above span both
@@ -208,9 +207,7 @@ class NodeStats:
         self.connections_current = current
         if opened:
             self.connections_total += 1
-        if current > self.connections_peak:
-            self.connections_peak = current
-            self.connections_peak_at = time.time()
+        self.connections_peak = max(self.connections_peak, current)
 
     def transport_connections_changed(
         self, transport: str, level: int, *, opened: bool = False

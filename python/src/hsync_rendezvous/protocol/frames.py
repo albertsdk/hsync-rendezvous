@@ -24,6 +24,7 @@ from hsync_common.path_validation import is_valid_bucket_name
 from hsync_common.protocol.pairing import parse_fingerprint
 from hsync_common.protocol.rdv_tokens import BUCKET_TOKEN_LEN, is_valid_bucket_token
 from hsync_common.protocol.rendezvous import CAPACITY_MAX as CAPACITY_MAX
+from hsync_common.protocol.rendezvous import CONNECTED_MAX as CONNECTED_MAX
 from hsync_common.protocol.rendezvous import PROTOCOL_VERSION_RDV as PROTOCOL_VERSION_RDV
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, TypeAdapter
 
@@ -98,11 +99,6 @@ RdvError = Literal["token_required", "rate_limited", "overloaded", "relay_unavai
 # Upper bound for the leadership term (a Lamport counter: far below the
 # exactly-representable integer range of a JSON number).
 EPOCH_MAX = 2**53
-
-# Upper bound for the advisory ``connected`` count, kept inside the
-# exactly-representable integer range of a JSON number: a wire value beyond this
-# is garbage (silent drop) instead of an unbounded integer.
-CONNECTED_MAX = 2**53
 
 # A ``response`` relays at most this many endpoints per peer, and the relayed
 # peer fragments of one response stay within this byte budget. Both bound what an
