@@ -42,15 +42,15 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from pydantic import SecretStr
-
-from hsync_rendezvous import upnp
-from hsync_rendezvous.core.handler import RendezvousHandler
-from hsync_rendezvous.core.tokens import (
+from hsync_common import upnp
+from hsync_common.protocol.rdv_tokens import (
     derive_bucket_token,
     is_valid_bucket_token,
     verify_bucket_token,
 )
+from pydantic import SecretStr
+
+from hsync_rendezvous.core.handler import RendezvousHandler
 
 __all__ = [
     "PEER_IP",

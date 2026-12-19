@@ -8,12 +8,11 @@ from __future__ import annotations
 
 import asyncio
 
+import hsync_common.upnp as shared_upnp
 import pytest
-
-from hsync_rendezvous.upnp import (
+from hsync_common.upnp import (
     IgdService,
     UpnpError,
-    UpnpManager,
     _control_url_on_base,
     _first_igd_location,
     _parse_ssdp_response,
@@ -23,6 +22,8 @@ from hsync_rendezvous.upnp import (
     is_private_http_location,
     parse_soap_error,
 )
+
+from hsync_rendezvous.upnp import UpnpManager
 
 NS = "urn:schemas-upnp-org:service:WANIPConnection:1"
 SERVICE = IgdService(control_url="http://192.168.1.1:5000/ctl/IPConn", local_ip="192.168.1.10")
@@ -246,7 +247,6 @@ def test_ssdp_replies_off_lan_are_discarded_unopened(monkeypatch: object) -> Non
     the accepted source to the private LAN collapses it to LAN-hostile only,
     and the LOCATION validation on top covers even an on-LAN rogue device.
     """
-    import hsync_rendezvous.upnp as upnp_mod
 
     ssdp_reply = (
         b"HTTP/1.1 200 OK\r\n"
@@ -263,7 +263,7 @@ def test_ssdp_replies_off_lan_are_discarded_unopened(monkeypatch: object) -> Non
         fetched.append(location)
         return None
 
-    monkeypatch.setattr(upnp_mod, "_igd_service_from_location", fake_fetch)
+    monkeypatch.setattr(shared_upnp, "_igd_service_from_location", fake_fetch)
     sock = _FakeSocket(
         [
             (ssdp_reply, ("203.0.113.9", 50000)),  # public-IP source: off-LAN
@@ -284,7 +284,6 @@ def test_ssdp_location_host_must_match_reply_source(monkeypatch: object) -> None
     reply from one LAN host naming another would otherwise steer the fetch at a
     host that never answered.
     """
-    import hsync_rendezvous.upnp as upnp_mod
 
     reply = b"HTTP/1.1 200 OK\r\nLOCATION: http://192.168.1.1:5000/rootDesc.xml\r\n\r\n"
     fetched: list[str] = []
@@ -293,7 +292,7 @@ def test_ssdp_location_host_must_match_reply_source(monkeypatch: object) -> None
         fetched.append(location)
         return None
 
-    monkeypatch.setattr(upnp_mod, "_igd_service_from_location", fake_fetch)
+    monkeypatch.setattr(shared_upnp, "_igd_service_from_location", fake_fetch)
     sock = _FakeSocket(
         [
             # LAN source (192.168.1.50) naming a different private host: refused.

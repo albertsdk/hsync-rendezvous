@@ -10,11 +10,11 @@ from contextlib import contextmanager
 from unittest.mock import patch
 
 import pytest
+from hsync_common.protocol.rdv_tokens import derive_bucket_token
 from pydantic import SecretStr
 
 from hsync_rendezvous.core import handler_policy
 from hsync_rendezvous.core.handler import RendezvousConfigError, RendezvousHandler
-from hsync_rendezvous.core.tokens import derive_bucket_token
 from hsync_rendezvous.core.wire import peer_fragment
 
 CID = "A1b2C3d4E5f6G7h8I9j0K"

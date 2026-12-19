@@ -17,6 +17,7 @@ import time
 from collections.abc import Callable, Iterable, Mapping
 from typing import Literal
 
+from hsync_common.ratelimit import TokenBucketLimiter
 from hsync_common.time_utils import to_iso_seconds
 from pydantic import SecretStr, ValidationError
 
@@ -41,7 +42,6 @@ from hsync_rendezvous.core.handler_policy import (
     AuthorizationPolicy,
     RequestRateLimits,
 )
-from hsync_rendezvous.core.ratelimit import TokenBucketLimiter
 from hsync_rendezvous.core.relay import RelayHandoff, RelayQuotas, RelayRegistry
 from hsync_rendezvous.core.resources import ResourceLimits
 from hsync_rendezvous.core.routing import DEFAULT_TTL, PeerRecord, RoutingTable

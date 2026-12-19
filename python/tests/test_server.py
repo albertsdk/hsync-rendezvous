@@ -17,10 +17,10 @@ import pytest
 from aioquic.asyncio import connect
 from aioquic.asyncio.protocol import QuicConnectionProtocol
 from aioquic.quic.configuration import QuicConfiguration
+from hsync_common.protocol.rdv_tokens import derive_bucket_token
 from pydantic import SecretStr
 
 from hsync_rendezvous.core.handler import RendezvousHandler
-from hsync_rendezvous.core.tokens import derive_bucket_token
 from hsync_rendezvous.server import (
     RDV_ALPN,
     ConnectionGuard,

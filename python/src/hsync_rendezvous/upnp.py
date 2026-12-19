@@ -12,59 +12,19 @@ body (64 KiB) and never logs reply content (the no-log invariant).
 from __future__ import annotations
 
 import asyncio
-import socket
 from collections.abc import Sequence
 
-import hsync_common.upnp as _shared_upnp
 from hsync_common.upnp import (
     IgdService,
     UpnpError,
-    _control_url_on_base,
-    _igd_service_from_location,
-    _location_host_matches_source,
-    _parse_ssdp_response,
     add_port_mapping,
-    build_add_mapping_soap,
     delete_port_mapping,
     discover_igd,
-    is_lan_unicast_address,
-    is_private_http_location,
-    parse_soap_error,
 )
 
 from hsync_rendezvous.core.diagnostics import debug_event, warn_event
 
-__all__ = [
-    "IgdService",
-    "UpnpError",
-    "UpnpManager",
-    "add_port_mapping",
-    "build_add_mapping_soap",
-    "delete_port_mapping",
-    "discover_igd",
-    "is_lan_unicast_address",
-    "is_private_http_location",
-    "parse_soap_error",
-    # Private re-exports: the white-box tests and the SSDP fuzz target reach the
-    # shared gate/parser helpers through this facade.
-    "_control_url_on_base",
-    "_location_host_matches_source",
-    "_parse_ssdp_response",
-]
-
-
-def _first_igd_location(sock: socket.socket, timeout: float, local_ip: str) -> IgdService | None:
-    """Delegate to the shared reply gate, keeping the local fetch seam.
-
-    ``_igd_service_from_location`` is resolved from this module so callers (and
-    tests/fuzz) can monkeypatch the fetch without reaching into the shared SSOT.
-    """
-    return _shared_upnp._first_igd_location(
-        sock,
-        timeout,
-        local_ip,
-        fetch=_igd_service_from_location,
-    )
+__all__ = ["UpnpManager"]
 
 
 class UpnpManager:

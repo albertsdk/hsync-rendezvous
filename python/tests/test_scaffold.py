@@ -37,9 +37,10 @@ def test_fixtures_match_boot1_models() -> None:
     assert RdvResponse.model_validate(_load_fixture("rendezvous-response.json"))
 
 
-from hsync_rendezvous.core.ratelimit import TokenBucketLimiter
+from hsync_common.protocol.rdv_tokens import derive_bucket_token, verify_bucket_token
+from hsync_common.ratelimit import TokenBucketLimiter
+
 from hsync_rendezvous.core.routing import PeerRecord, RoutingTable
-from hsync_rendezvous.core.tokens import derive_bucket_token, verify_bucket_token
 
 CID = "A1b2C3d4E5f6G7h8I9j0K"
 NODE_FP = "sha256:" + "ab" * 32  # the identity the tested node serves

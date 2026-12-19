@@ -18,13 +18,14 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 
-from hsync_rendezvous.core.ratelimit import TokenBucketLimiter
-from hsync_rendezvous.core.source import source_key
-from hsync_rendezvous.core.tokens import (
+from hsync_common.protocol.rdv_tokens import (
     constant_time_equals,
     derive_bucket_token,
     is_valid_bucket_token,
 )
+from hsync_common.ratelimit import TokenBucketLimiter
+
+from hsync_rendezvous.core.source import source_key
 from hsync_rendezvous.protocol.frames import BUCKET_TOKEN_LEN
 
 __all__ = [
