@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 from harness import (
     RdvClient,
-    derive_bucket_token,
+    node_bucket_token,
     query_frame,
     random_bucket,
     random_cid,
@@ -20,15 +20,13 @@ from harness import (
 
 
 @pytest.mark.asyncio
-async def test_listed_bucket_requires_a_token(
-    rendezvous_factory, bucket, group_key, rng
-) -> None:
+async def test_listed_bucket_requires_a_token(rendezvous_factory, bucket, group_key, rng) -> None:
     # Given: a node that gates ``bucket`` through the environment variable
     handle = rendezvous_factory(
         keys={bucket: group_key},
         env_extra={"HSYNC_RENDEZVOUS_PROTECTED_BUCKETS": bucket},
     )
-    token = derive_bucket_token(group_key.encode("utf-8"), bucket)
+    token = await node_bucket_token(handle.port, group_key.encode("utf-8"), bucket)
     cid = random_cid(rng)
     async with RdvClient(handle.port) as client:
         # When: register without a token, then with the derived token

@@ -46,7 +46,6 @@ from hsync_rendezvous.core.relay import RelayHandoff, RelayQuotas, RelayRegistry
 from hsync_rendezvous.core.resources import ResourceLimits
 from hsync_rendezvous.core.routing import DEFAULT_TTL, PeerRecord, RoutingTable
 from hsync_rendezvous.core.stats import DropReason, LimitName, NodeStats
-from hsync_rendezvous.core.tokens import derive_bucket_token
 from hsync_rendezvous.core.wire import ack_bytes, peer_fragment, response_bytes
 from hsync_rendezvous.protocol.frames import (
     MAX_RESPONSE_BYTES,
@@ -144,6 +143,7 @@ class RendezvousHandler:
         relay_idle_timeout: float = 120.0,
         relay_session_bytes: int = 0,
         relay_bytes_per_second: int = 0,
+        node_fingerprint: str | None = None,
     ) -> None:
         self.ttl = ttl
         # Peer-free operational counters (RAM only). The level is updated where a
@@ -166,21 +166,20 @@ class RendezvousHandler:
         # skip the first sweep when monotonic() < prune_interval (recent boot).
         self._last_prune: float | None = None
         protected = set(protected_buckets)
-        keys = dict(group_keys or {})
-        # Derive the expected per-bucket token once at startup: HMAC-SHA256(key,
-        # "rdv/1" || bucket)[:32], hex. The key itself never enters any record.
-        tokens: dict[str, str] = {
-            bucket: derive_bucket_token(key.get_secret_value().encode("utf-8"), bucket)
-            for bucket, key in keys.items()
+        # The expected tokens are derived per TLS identity (bind_identity); the
+        # key itself never enters any record.
+        keys: dict[str, bytes] = {
+            bucket: key.get_secret_value().encode("utf-8")
+            for bucket, key in (group_keys or {}).items()
         }
-        missing = protected - tokens.keys()
+        missing = protected - keys.keys()
         if missing:
             names = ", ".join(sorted(missing))
             raise RendezvousConfigError(
                 f"protected bucket(s) without a group key: {names} "
                 "(provide the key via HSYNC_RENDEZVOUS_KEYS_FD / --keys-fd)"
             )
-        if private and not tokens:
+        if private and not keys:
             # Fail fast instead of serving a node that refuses every frame:
             # private mode is only meaningful with at least one group key.
             raise RendezvousConfigError(
@@ -194,8 +193,10 @@ class RendezvousHandler:
         self.auth = AuthorizationPolicy(
             private=private,
             protected_buckets=protected,
-            tokens=tokens,
+            keys=keys,
         )
+        if node_fingerprint is not None:
+            self.bind_identity(node_fingerprint)
         self.rate_limits = RequestRateLimits(
             max_keys=self.limits.max_limiter_keys,
             enforce=enforce_rate_limits,
@@ -221,7 +222,7 @@ class RendezvousHandler:
             ttl=int(self.ttl),
             private=self.auth.private,
             protected_buckets=len(self.auth.protected),
-            group_keys=len(tokens),
+            group_keys=len(keys),
             rate_limits=self.rate_limits.enforce,
             max_peer_records=self.limits.max_peer_records,
             max_limiter_keys=self.limits.max_limiter_keys,
@@ -246,6 +247,15 @@ class RendezvousHandler:
         if last is None or now - last >= _PRUNE_INTERVAL_SECONDS:
             self.prune(now, max_remove=REQUEST_PATH_PRUNE_BUDGET)
             self._last_prune = now
+
+    def bind_identity(self, fingerprint: str) -> None:
+        """Accept bucket tokens bound to the TLS identity with ``fingerprint``.
+
+        Called by every listener start for the identity it serves: a token is
+        derived from the node's certificate, so a gated bucket is refused until
+        its listener's identity is bound.
+        """
+        self.auth.bind_identity(fingerprint)
 
     def note_drop(self, reason: DropReason) -> None:
         """Count one frame dropped without a reply.

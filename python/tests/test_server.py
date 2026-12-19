@@ -135,12 +135,12 @@ async def test_loopback_register_query_and_protected_refusal() -> None:
         protected_buckets=("shared",),
         group_keys={"shared": SecretStr("kshared")},
     )
-    server, port, _identity = await start_server("127.0.0.1", 0, handler, retry=True)
+    server, port, identity = await start_server("127.0.0.1", 0, handler, retry=True)
     try:
         client_config = QuicConfiguration(
             is_client=True, alpn_protocols=[RDV_ALPN], verify_mode=ssl.CERT_NONE
         )
-        token = derive_bucket_token(b"kshared", "shared")
+        token = derive_bucket_token(b"kshared", "shared", identity.fingerprint)
         async with connect("127.0.0.1", port, configuration=client_config) as protocol:
             # register on a protected bucket without token → token_required
             response = await _exchange(protocol, _register_frame(None))
@@ -263,12 +263,12 @@ async def test_loopback_private_node_requires_token_on_every_bucket() -> None:
     the refusal uniform on the wire.
     """
     handler = RendezvousHandler(private=True, group_keys={"shared": SecretStr("kshared")})
-    server, port, _identity = await start_server("127.0.0.1", 0, handler, retry=True)
+    server, port, identity = await start_server("127.0.0.1", 0, handler, retry=True)
     try:
         client_config = QuicConfiguration(
             is_client=True, alpn_protocols=[RDV_ALPN], verify_mode=ssl.CERT_NONE
         )
-        token = derive_bucket_token(b"kshared", "shared")
+        token = derive_bucket_token(b"kshared", "shared", identity.fingerprint)
         async with connect("127.0.0.1", port, configuration=client_config) as protocol:
             # no token → uniform refusal on register and query
             response = await _exchange(protocol, _register_frame(None))

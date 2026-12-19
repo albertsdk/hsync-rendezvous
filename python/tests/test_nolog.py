@@ -24,6 +24,7 @@ from hsync_rendezvous.core.tokens import derive_bucket_token
 from hsync_rendezvous.server import build_quic_configuration, load_or_create_identity, make_identity
 
 CID = "A1b2C3d4E5f6G7h8I9j0K"
+NODE_FP = "sha256:" + "ab" * 32  # the identity the tested node serves
 FP = "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99"
 
 _REAL_OPEN = builtins.open
@@ -78,8 +79,9 @@ def test_register_query_prune_never_writes(read_only_fs: pytest.MonkeyPatch) -> 
     handler = RendezvousHandler(
         protected_buckets=("shared",),
         group_keys={"shared": SecretStr("kshared")},
+        node_fingerprint=NODE_FP,
     )
-    token = derive_bucket_token(b"kshared", "shared")
+    token = derive_bucket_token(b"kshared", "shared", NODE_FP)
     ack = _exchange(
         handler,
         _frame(
@@ -104,8 +106,10 @@ def test_register_query_prune_never_writes(read_only_fs: pytest.MonkeyPatch) -> 
 
 def test_private_register_query_leave_never_writes(read_only_fs: pytest.MonkeyPatch) -> None:
     """Private mode adds no disk write either (holds in both policies)."""
-    handler = RendezvousHandler(private=True, group_keys={"shared": SecretStr("kshared")})
-    token = derive_bucket_token(b"kshared", "shared")
+    handler = RendezvousHandler(
+        private=True, group_keys={"shared": SecretStr("kshared")}, node_fingerprint=NODE_FP
+    )
+    token = derive_bucket_token(b"kshared", "shared", NODE_FP)
     ack = _exchange(
         handler,
         _frame(

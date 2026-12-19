@@ -138,6 +138,7 @@ async def start_servers(
     if not ports:
         raise ValueError("start_servers requires at least one port")
     identity = identity or make_identity(host)
+    handler.bind_identity(identity.fingerprint)
     config = build_quic_configuration(identity, idle_timeout=idle_timeout)
     factory = protocol_factory(handler, connection_guard)
     responder = StunResponder() if stun else None
@@ -204,6 +205,7 @@ async def start_tcp_servers(
     if not ports:
         raise ValueError("start_tcp_servers requires at least one port")
     identity = identity or make_identity(host)
+    handler.bind_identity(identity.fingerprint)
     context = build_tls_context(identity)
     factory = tcp_protocol_factory(handler, context, connection_guard)
     loop = asyncio.get_running_loop()

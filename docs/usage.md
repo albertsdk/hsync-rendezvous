@@ -180,9 +180,11 @@ HSYNC_RENDEZVOUS_PROTECTED_BUCKETS=shared,home hsync-rendezvous run \
 
 Notes:
 
-- Clients derive the same `bucket_token` from the group key with
-  `HMAC-SHA256(key, "rdv/1" || bucket)[:32]` and send only the derived token
-  (64 lowercase hex chars) on `register`/`refresh`/`query`.
+- Clients never send the group key: they send a `bucket_token` derived from it
+  and from this node's certificate fingerprint (64 lowercase hex chars), and
+  only after the node has asked for one. A token is therefore valid on this node
+  only, and an open node never receives one. The derivation is defined in the
+  protocol specification (`protocol-spec/rdv-1.md`, section "Auth").
 - Wrong or missing tokens are answered uniformly with `token_required` and
   rate-limited (a per-IP failed-token budget answers `rate_limited` with
   `retry_after`); the node never reveals whether a bucket exists.
@@ -249,7 +251,8 @@ Notes:
    `--private` with an empty file is a configuration error (exit 2): provision
    at least one key before enabling private mode.
 3. Distribute the same key to the clients allowed in that bucket: they derive
-   `HMAC-SHA256(key, "rdv/1" || bucket)[:32]` and send only the derived token.
+   the node-bound token from it and send only the token. Nothing else is
+   distributed for the token: the clients already pin this node's certificate.
 
 **Revocation is key rotation** — there is no per-peer account to disable.
 Replace the key in the group-keys file, restart the node and redistribute the new

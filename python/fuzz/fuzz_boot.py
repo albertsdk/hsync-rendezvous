@@ -106,9 +106,13 @@ def render(raw: Any) -> str:
     return repr(raw[:200] if isinstance(raw, (bytes, str)) else raw)
 
 
+# The TLS identity the fuzzed handler serves (tokens are bound to it).
+NODE_FP = "sha256:" + "ab" * 32
+
+
 def token_for(key: bytes, bucket: str) -> str:
     """Derived bucket token for probe/harness frames (see ``tokens.py``)."""
-    return derive_bucket_token(key, bucket)
+    return derive_bucket_token(key, bucket, NODE_FP)
 
 
 def templates() -> dict[str, dict]:
@@ -355,6 +359,7 @@ def fresh_handler() -> RendezvousHandler:
             "shared": SecretStr(_KEY_SHARED.decode("utf-8")),
             "private": SecretStr(_KEY_PRIVATE.decode("utf-8")),
         },
+        node_fingerprint=NODE_FP,
     )
 
 
@@ -424,7 +429,7 @@ def _fuzz_tokens(rng: random.Random) -> None:
     result = verify_bucket_token(expected, text)
     _check(isinstance(result, bool), "verify_bucket_token domain", text)
     _check(verify_bucket_token(expected, expected) is True, "self-verify must be true", expected)
-    _check(len(derive_bucket_token(b"seed", text)) == 64, "derived token shape", text)
+    _check(len(derive_bucket_token(b"seed", text, NODE_FP)) == 64, "derived token shape", text)
     if ok and not result:
         # A grammar-valid token that is itself the expectation must verify.
         _check(verify_bucket_token(text, text) is True, "valid token self-verify", text)

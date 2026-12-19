@@ -98,7 +98,7 @@ excluded from the union: they are never validated on the input path.
 | `BucketName` | `protocol/frames.py` | canonical HSYNC bucket name via `hsync_common.path_validation.is_valid_bucket_name` (`[A-Za-z0-9]` with `-`/`_` in the middle, 1..63) — applied to every wire `bucket` |
 | `BucketToken` | `protocol/frames.py` | 64 lowercase hex characters (grammar `_BUCKET_TOKEN_RE`, `BUCKET_TOKEN_LEN`) — enforced as a wire-model validator (decision #46), so a token outside the key-derivation domain is an invalid frame, not a failed-token attempt |
 | `AdvMac` | `protocol/frames.py` | 64 lowercase hex characters (`hsync_common.protocol.rendezvous.is_valid_advertisement_mac`) — the election-advertisement MAC; shape-checked and relayed verbatim, never verified by the node (no key) |
-| `BUCKET_TOKEN_LEN` | `protocol/frames.py` | 64 (lowercase hex = `hex(32 bytes)`), derived as `HMAC-SHA256(key, "rdv/1" || bucket)[:32]` |
+| `BUCKET_TOKEN_LEN` | `protocol/frames.py` | 64 (lowercase hex = `hex(32 bytes)`), the full `HMAC-SHA256(key, "rdv/1-token" \|\| node_fp \|\| bucket)` digest (`hsync-common/hsync_common/protocol/rdv_tokens.py::derive_bucket_token`) |
 | `BucketProto` | `protocol/frames.py` | `Literal["tcp", "udp"]` |
 | `CAPACITY_MAX` | `hsync_common/protocol/rendezvous.py` (re-exported by `protocol/frames.py`) | 32 — upper bound of the advisory `capacity` hint (`0` = not a seeder); mirrors `serve_slots` |
 | `CONNECTED_MAX` | `hsync_common/protocol/rendezvous.py` (re-exported by `protocol/frames.py`) | `2^53` — upper bound of the advisory `connected` count (inside the exactly-representable integer range of a JSON number) |

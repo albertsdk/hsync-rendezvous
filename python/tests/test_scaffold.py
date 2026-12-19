@@ -42,6 +42,7 @@ from hsync_rendezvous.core.routing import PeerRecord, RoutingTable
 from hsync_rendezvous.core.tokens import derive_bucket_token, verify_bucket_token
 
 CID = "A1b2C3d4E5f6G7h8I9j0K"
+NODE_FP = "sha256:" + "ab" * 32  # the identity the tested node serves
 
 
 def test_cid_pattern_matches_boot1_spec() -> None:
@@ -209,10 +210,10 @@ def test_election_advertisement_domain_bounds() -> None:
 
 def test_bucket_token_derivation_and_verify() -> None:
     key = b"supersecret"
-    token = derive_bucket_token(key, "shared")
+    token = derive_bucket_token(key, "shared", NODE_FP)
     assert len(token) == 64
-    assert token == derive_bucket_token(key, "shared")  # deterministic
-    assert token != derive_bucket_token(key, "other")  # bucket-scoped
+    assert token == derive_bucket_token(key, "shared", NODE_FP)  # deterministic
+    assert token != derive_bucket_token(key, "other", NODE_FP)  # bucket-scoped
     assert verify_bucket_token(token, token) is True
     assert verify_bucket_token(token, None) is False
     assert verify_bucket_token(token, "0" * 64) is False

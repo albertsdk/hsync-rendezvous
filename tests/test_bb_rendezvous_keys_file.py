@@ -14,8 +14,8 @@ from pathlib import Path
 import pytest
 from harness import (
     RdvClient,
-    derive_bucket_token,
     free_duplex_port,
+    node_bucket_token,
     query_frame,
     random_cid,
     register_frame,
@@ -40,7 +40,7 @@ async def test_group_key_from_file_authenticates_a_protected_bucket(
     # Given: a node whose only key source is a file holding the bucket's key
     path = _keys_file(tmp_path, f"{bucket}={group_key}\n")
     handle = rendezvous_factory(protected=[bucket], args=("--keys-file", str(path)))
-    token = derive_bucket_token(group_key.encode("utf-8"), bucket)
+    token = await node_bucket_token(handle.port, group_key.encode("utf-8"), bucket)
     cid = random_cid(rng)
 
     # When: a peer registers and queries with the token derived from that key
@@ -142,7 +142,7 @@ async def test_world_readable_keys_file_warns_but_keeps_serving(
     # Given: a keys file any local user can read
     path = _keys_file(tmp_path, f"{bucket}={group_key}\n", mode=0o644)
     handle = rendezvous_factory(protected=[bucket], args=("--keys-file", str(path)))
-    token = derive_bucket_token(group_key.encode("utf-8"), bucket)
+    token = await node_bucket_token(handle.port, group_key.encode("utf-8"), bucket)
 
     # When: a peer authenticates and the node's warning channel is inspected
     async with RdvClient(handle.port) as client:

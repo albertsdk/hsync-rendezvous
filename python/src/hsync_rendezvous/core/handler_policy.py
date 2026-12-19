@@ -20,7 +20,11 @@ from collections.abc import Iterable, Mapping
 
 from hsync_rendezvous.core.ratelimit import TokenBucketLimiter
 from hsync_rendezvous.core.source import source_key
-from hsync_rendezvous.core.tokens import constant_time_equals, is_valid_bucket_token
+from hsync_rendezvous.core.tokens import (
+    constant_time_equals,
+    derive_bucket_token,
+    is_valid_bucket_token,
+)
 from hsync_rendezvous.protocol.frames import BUCKET_TOKEN_LEN
 
 __all__ = [
@@ -88,6 +92,10 @@ class AuthorizationPolicy:
     **private** node gates every bucket. The comparison always runs on the same
     64-byte shapes, even for an open bucket, so the presence of a key cannot be
     inferred from timing.
+
+    A token is bound to the node's TLS identity (``derive_bucket_token``), so
+    the expected tokens exist only once :meth:`bind_identity` has run for every
+    certificate the node serves; until then every gated bucket is refused.
     """
 
     def __init__(
@@ -95,11 +103,20 @@ class AuthorizationPolicy:
         *,
         private: bool,
         protected_buckets: Iterable[str],
-        tokens: Mapping[str, str],
+        keys: Mapping[str, bytes],
     ) -> None:
         self.private = private
         self.protected = frozenset(protected_buckets)
-        self._tokens = dict(tokens)
+        self._keys = dict(keys)
+        self._tokens: dict[str, tuple[str, ...]] = {}
+
+    def bind_identity(self, fingerprint: str) -> None:
+        """Accept the tokens derived for the identity with ``fingerprint``."""
+        for bucket, key in self._keys.items():
+            token = derive_bucket_token(key, bucket, fingerprint)
+            known = self._tokens.get(bucket, ())
+            if token not in known:
+                self._tokens[bucket] = (*known, token)
 
     def gates(self, bucket: str) -> bool:
         """Whether *bucket* requires a token on this node."""
@@ -113,12 +130,14 @@ class AuthorizationPolicy:
         framing and the failed-token budget.
         """
         gated = self.gates(bucket)
-        expected = self._tokens.get(bucket)
+        expected = self._tokens.get(bucket) or (_DUMMY_TOKEN,)
         provided_valid = token is not None and is_valid_bucket_token(token)
-        candidate = token if provided_valid and token is not None else _DUMMY_TOKEN
-        reference = expected if expected is not None else _DUMMY_TOKEN
-        matched = constant_time_equals(reference.encode("ascii"), candidate.encode("ascii"))
-        return not gated or (expected is not None and provided_valid and matched)
+        candidate = (token if provided_valid and token is not None else _DUMMY_TOKEN).encode()
+        matched = False
+        for reference in expected:
+            matched |= constant_time_equals(reference.encode("ascii"), candidate)
+        provisioned = bucket in self._tokens
+        return not gated or (provisioned and provided_valid and matched)
 
 
 class RequestRateLimits:

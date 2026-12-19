@@ -61,8 +61,9 @@ they are code spans, not hyperlinks.
    exist in the key-derivation domain, a wire-bignumber, an undialable target or
    an uncomparable pin is an invalid frame, not an unbounded
    storage/accounting/relay event (decision #46).
-4. **Protected buckets**: tokens are derived
-   `HMAC-SHA256(key, "rdv/1" || bucket)[:32]` hex, compared in constant time
+4. **Protected buckets**: tokens are bound to the node identity
+   (`HMAC-SHA256(key, "rdv/1-token" || node_fp || bucket)` hex, spec §Auth),
+   expected once per bound listener identity, compared in constant time
    (`hmac.compare_digest`) whether or not the bucket has a key; refusals are
    uniform (`token_required`) and never reveal bucket existence or the
    provisioned set. `--private` widens the same policy to every bucket

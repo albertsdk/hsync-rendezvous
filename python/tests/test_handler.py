@@ -18,6 +18,7 @@ from hsync_rendezvous.core.tokens import derive_bucket_token
 from hsync_rendezvous.core.wire import peer_fragment
 
 CID = "A1b2C3d4E5f6G7h8I9j0K"
+NODE_FP = "sha256:" + "ab" * 32  # the identity the tested node serves
 CID2 = "abcdefghijklmnopqrstu"
 FP = "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99"
 KEY = b"group-secret"
@@ -46,6 +47,7 @@ def make_handler(
         protected_buckets=protected,
         private=private,
         group_keys={bucket: SecretStr(key) for bucket, key in keys.items()},
+        node_fingerprint=NODE_FP,
     )
 
 
@@ -440,7 +442,7 @@ def test_protected_bucket_uniform_token_required() -> None:
 
 def test_protected_bucket_correct_token_returns_peers() -> None:
     h = make_handler(protected=("shared",))
-    token = derive_bucket_token(b"kshared", "shared")
+    token = derive_bucket_token(b"kshared", "shared", NODE_FP)
     send(h, register_frame(token=token), peer_ip="198.51.100.7", peer_port=1)
     response = decoded(send(h, query_frame(token=token), peer_ip="10.0.0.1", peer_port=1))
     assert response is not None
@@ -485,7 +487,7 @@ def test_open_mode_ignores_keys_of_undeclared_buckets() -> None:
 
 def test_private_node_gates_every_bucket() -> None:
     h = make_handler(private=True, keys={"shared": "kshared"})
-    token = derive_bucket_token(b"kshared", "shared")
+    token = derive_bucket_token(b"kshared", "shared", NODE_FP)
     # no token → uniform refusal and no record created
     resp = decoded(send(h, register_frame(token=None), peer_ip="10.0.0.1", peer_port=1))
     assert resp is not None and resp["error"] == "token_required"
@@ -562,7 +564,7 @@ def test_private_node_failed_token_budget_still_applies() -> None:
 def test_private_leave_requires_a_valid_token() -> None:
     """Private mode closes the spoofable-leave vector; refusals stay silent."""
     h = make_handler(private=True, keys={"shared": "kshared"})
-    token = derive_bucket_token(b"kshared", "shared")
+    token = derive_bucket_token(b"kshared", "shared", NODE_FP)
     send(h, register_frame(token=token), peer_ip="198.51.100.7", peer_port=1)
     assert h.routing.count(bucket="shared") == 1
     # anonymous leave → silently dropped (the spec has no leave response)
@@ -578,7 +580,7 @@ def test_private_leave_requires_a_valid_token() -> None:
 
 def test_private_leave_on_unkeyed_bucket_is_dropped() -> None:
     h = make_handler(private=True, keys={"shared": "kshared"})
-    token = derive_bucket_token(b"kshared", "shared")
+    token = derive_bucket_token(b"kshared", "shared", NODE_FP)
     send(h, register_frame(token=token), peer_ip="198.51.100.7", peer_port=1)
     send(h, leave_frame(bucket="other"), peer_ip="10.0.0.1", peer_port=1)
     assert h.routing.count(bucket="shared") == 1
@@ -750,7 +752,7 @@ def test_partial_leave_keeps_the_cid_index_faithful() -> None:
 def test_protected_bucket_leave_with_a_valid_token_removes_from_any_source() -> None:
     """On a protected bucket a valid token authenticates the departure."""
     h = make_handler(protected=("shared",))
-    token = derive_bucket_token(b"kshared", "shared")
+    token = derive_bucket_token(b"kshared", "shared", NODE_FP)
     send(h, register_frame(token=token), peer_ip="10.0.0.1", peer_port=1)
     assert h.routing.count(bucket="shared") == 1
     # token-carrying leave from an unrelated source IP: authenticated → removed
@@ -761,7 +763,7 @@ def test_protected_bucket_leave_with_a_valid_token_removes_from_any_source() -> 
 def test_protected_bucket_leave_from_the_owner_source_needs_no_token() -> None:
     """The same-source exemption also covers protected buckets (plain departure)."""
     h = make_handler(protected=("shared",))
-    token = derive_bucket_token(b"kshared", "shared")
+    token = derive_bucket_token(b"kshared", "shared", NODE_FP)
     send(h, register_frame(token=token), peer_ip="10.0.0.1", peer_port=1)
     assert send(h, leave_frame(), peer_ip="10.0.0.1", peer_port=1) is None
     assert h.routing.count(bucket="shared") == 0
@@ -770,7 +772,7 @@ def test_protected_bucket_leave_from_the_owner_source_needs_no_token() -> None:
 def test_protected_bucket_foreign_leave_without_a_token_is_ignored() -> None:
     """Neither the source nor (a valid) token state: silently ignored."""
     h = make_handler(protected=("shared",))
-    token = derive_bucket_token(b"kshared", "shared")
+    token = derive_bucket_token(b"kshared", "shared", NODE_FP)
     send(h, register_frame(token=token), peer_ip="10.0.0.1", peer_port=1)
     assert h.routing.count(bucket="shared") == 1
     assert send(h, leave_frame(), peer_ip="10.0.0.9", peer_port=9) is None
@@ -1284,7 +1286,7 @@ def test_foreign_source_cannot_renew_someone_elses_record() -> None:
 def test_token_authorized_source_may_replace_a_protected_record() -> None:
     """A token holder is authenticated bucket membership and may replace from any source."""
     h = make_handler(protected=("shared",))
-    token = derive_bucket_token(b"kshared", "shared")
+    token = derive_bucket_token(b"kshared", "shared", NODE_FP)
     send(h, register_frame(token=token, host="10.0.0.1"), peer_ip="10.0.0.1", peer_port=1)
     ack = decoded(
         send(
@@ -1595,7 +1597,7 @@ def test_relay_listen_on_a_protected_bucket_accepts_a_token_holder() -> None:
     from hsync_rendezvous.core.relay import RelayHandoff
 
     h = make_handler(protected=("shared",))
-    token = derive_bucket_token(b"kshared", "shared")
+    token = derive_bucket_token(b"kshared", "shared", NODE_FP)
     send(h, register_frame(token=token), peer_ip="198.51.100.7", peer_port=1)
     reply = h.handle(
         json.dumps(relay_listen_frame(token=token)), peer_ip="203.0.113.9", peer_port=2
