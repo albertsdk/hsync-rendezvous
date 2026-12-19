@@ -496,3 +496,28 @@ def test_the_relay_headroom_is_a_separate_budget() -> None:
     over_relay_budget._spawn_stream(object(), writer)
     assert writer.closed is True
     assert listener._relay_streams == MAX_SESSIONS_PER_CONNECTION
+
+
+# --- connection guard: bounded per-IP handshake state ------------------------
+
+
+def test_guard_sweep_forgets_the_handshake_state_of_quiet_ips() -> None:
+    """Regression: every source IP ever admitted stayed in the handshake map."""
+    guard = ConnectionGuard(handshake_rate=1.0, handshake_burst=2, active_max=10)
+    for index in range(100):
+        ip = f"2001:db8::{index:x}"
+        assert guard.admit(ip, now=0.0)
+        guard.release(ip, now=0.0)
+    assert len(guard._handshakes._buckets) == 100
+    assert guard.evict_stale(now=1.0) == 0  # buckets not refilled yet: kept
+    guard.evict_stale(now=2.0)  # horizon = burst / rate
+    assert len(guard._handshakes._buckets) == 0
+    assert guard.open_count("2001:db8::0") == 0
+
+
+def test_guard_caps_the_tracked_source_population() -> None:
+    """Source churn between two sweeps cannot grow the handshake map past the cap."""
+    guard = ConnectionGuard(handshake_rate=1.0, handshake_burst=2, max_tracked_ips=8)
+    for index in range(100):
+        assert guard.admit(f"2001:db8::{index:x}", now=0.0)
+    assert len(guard._handshakes._buckets) == 8

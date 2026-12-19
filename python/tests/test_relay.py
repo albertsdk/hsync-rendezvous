@@ -329,3 +329,33 @@ def test_is_ping_narrows_wire_failures_to_validation(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(relay_wire, "RDV_FRAME_ADAPTER", _BrokenAdapter)
     with pytest.raises(RuntimeError, match="adapter bug"):
         relay_wire.is_ping(b"{}", CID, BUCKET)
+
+
+async def test_a_requester_reaches_only_the_listener_of_its_own_group() -> None:
+    """Listeners are keyed ``(cid, bucket, group)``, like the routing record."""
+    registry = _registry()
+    listener = Side()
+    grouped = RelayHandoff(
+        RdvRelayListen(
+            protocol_version="rdv/1", type="relay_listen", cid=CID, bucket=BUCKET, group="home"
+        )
+    )
+    task = asyncio.create_task(
+        registry.run(
+            grouped, reader=listener.to_server, writer=listener.writer, peer_ip=LISTENER_IP
+        )
+    )
+    await asyncio.sleep(0)
+    await listener.line()
+    try:
+        assert registry.has_listener(CID, BUCKET, "home")
+        assert registry.has_listener(CID, BUCKET) is False
+        dialer = Side()
+        await registry.run(
+            _connect(), reader=dialer.to_server, writer=dialer.writer, peer_ip=DIALER_IP
+        )
+        assert (await dialer.line())["error"] == "relay_unavailable"
+        assert registry.sessions == 0
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)

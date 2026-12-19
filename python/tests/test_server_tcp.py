@@ -361,7 +361,10 @@ async def test_only_a_matched_tcp_attach_is_exempt_from_admission() -> None:
         await _exchange(port, _register_frame(), reader=listener_reader, writer=listener_writer)
         listener_writer.write(
             (
-                json.dumps(_relay_frame(type="relay_listen", cid=CID, bucket="shared")) + "\n"
+                json.dumps(
+                    _relay_frame(type="relay_listen", cid=CID, bucket="shared", group="home")
+                )
+                + "\n"
             ).encode()
         )
         await listener_writer.drain()
@@ -377,6 +380,7 @@ async def test_only_a_matched_tcp_attach_is_exempt_from_admission() -> None:
                         type="relay_connect",
                         cid="Z9y8X7w6V5u4T3s2R1q0P",
                         bucket="shared",
+                        group="home",
                         target_cid=CID,
                     )
                 )

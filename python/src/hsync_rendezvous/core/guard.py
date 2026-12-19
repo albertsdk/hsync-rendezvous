@@ -53,13 +53,19 @@ class ConnectionGuard:
         handshake_burst: int = HANDSHAKE_BURST_PER_IP,
         active_max: int = CONNECTION_ACTIVE_MAX_PER_IP,
         global_max: int | None = None,
+        max_tracked_ips: int | None = None,
         stats: NodeStats | None = None,
     ) -> None:
         # Peer-free operational counters (RAM only); the transport is where a
         # connection actually opens and closes, so the level is observed here.
         self.stats = stats if stats is not None else NodeStats()
+        # ``max_tracked_ips`` caps the per-IP handshake map under source churn
+        # (LRU eviction); evict_stale() also reaps refilled entries.
         self._handshakes = TokenBucketLimiter(
-            capacity=handshake_burst, refill=handshake_rate, window=1.0
+            capacity=handshake_burst,
+            refill=handshake_rate,
+            window=1.0,
+            max_keys=max_tracked_ips,
         )
         self._active_max = active_max
         self._global_max = global_max
@@ -176,7 +182,8 @@ class ConnectionGuard:
 
         A refilled handshake bucket (``capacity / rate`` since last seen)
         behaves identically to a fresh one, so forgetting that IP cannot
-        change any decision; this bounds the map under IP churn.
+        change any decision; both the open-connection map and the handshake
+        buckets are swept, which bounds them under IP churn.
         """
         now = time.monotonic() if now is None else now
         stale = [
@@ -186,6 +193,7 @@ class ConnectionGuard:
         ]
         for ip in stale:
             del self._active[ip]
+        self._handshakes.evict_stale(now)
         return len(stale)
 
     def _note(self, peer_ip: str, now: float) -> None:

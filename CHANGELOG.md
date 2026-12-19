@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `relay_listen` requires a live `(cid, bucket, group)` record owned by the
+  sender, and `relay_connect` reaches only the listener of its own group: a
+  foreign source can no longer take over a peer's relay listener.
+- The connection guard's per-IP handshake state is capped and swept, so
+  source-IP churn can no longer grow the node's memory without bound.
+
 ## [1.2.0] - 2026-12-05
 
 ### Added

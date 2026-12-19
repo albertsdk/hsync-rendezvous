@@ -132,7 +132,9 @@ class RelayRegistry:
         self._idle_timeout = idle_timeout
         self._attach_timeout = attach_timeout
         self._ttl = ttl
-        self._listeners: dict[tuple[str, str], _Listener] = {}
+        # Keyed like the routing record a listener belongs to, so the ownership
+        # check in the handler and the registry slot can never disagree.
+        self._listeners: dict[tuple[str, str, str | None], _Listener] = {}
         self._pending: dict[str, _Pending] = {}
         self._sessions = 0
         self._per_ip: dict[str, int] = {}
@@ -156,9 +158,9 @@ class RelayRegistry:
         """Number of reserved relay sessions (pending or actively relaying)."""
         return self._sessions
 
-    def has_listener(self, cid: str, bucket: str) -> bool:
-        """Whether ``cid`` is currently listening for a relay on ``bucket``."""
-        return (cid, bucket) in self._listeners
+    def has_listener(self, cid: str, bucket: str, group: str | None = None) -> bool:
+        """Whether ``cid`` is currently listening for a relay on ``(bucket, group)``."""
+        return (cid, bucket, group) in self._listeners
 
     # -- entry point -----------------------------------------------------------
 
@@ -204,7 +206,7 @@ class RelayRegistry:
         peer_ip: str,
     ) -> None:
         """Hold one listener's control stream open and consume its keepalives."""
-        key = (model.cid, model.bucket)
+        key = (model.cid, model.bucket, model.group)
         previous = self._listeners.get(key)
         if previous is not None and previous.writer is not writer:
             # A reconnecting peer replaces its own listener: the previous control
@@ -265,7 +267,7 @@ class RelayRegistry:
         peer_ip: str,
     ) -> None:
         """Pair the requester with a listener, then pump until either side ends."""
-        listener = self._listeners.get((model.target_cid, model.bucket))
+        listener = self._listeners.get((model.target_cid, model.bucket, model.group))
         if listener is None:
             await self._deny(writer, "relay_unavailable")
             return

@@ -1516,3 +1516,63 @@ def test_a_response_stays_within_the_byte_budget() -> None:
     assert len(reply) <= MAX_RESPONSE_BYTES
     relayed = decoded(reply)["count"]
     assert 1 <= relayed < registered
+
+
+# --- relay listener ownership (keyed like the routing record) ----------------
+
+
+def relay_listen_frame(group: str | None = "home", token: str | None = None) -> dict:
+    frame: dict = {
+        "protocol_version": "rdv/1",
+        "type": "relay_listen",
+        "cid": CID,
+        "bucket": "shared",
+    }
+    if group is not None:
+        frame["group"] = group
+    if token is not None:
+        frame["bucket_token"] = token
+    return frame
+
+
+def test_relay_listen_under_another_group_cannot_take_over_a_cid() -> None:
+    """Regression: a foreign source naming an unregistered group was accepted."""
+    from hsync_rendezvous.core.relay import RelayHandoff
+
+    h = make_handler()
+    send(h, register_frame(group="home"), peer_ip="198.51.100.7", peer_port=1)
+    for group in ("home", "other", None):
+        reply = h.handle(
+            json.dumps(relay_listen_frame(group=group)), peer_ip="203.0.113.9", peer_port=2
+        )
+        assert not isinstance(reply, RelayHandoff)
+        assert reply is None
+    assert h.stats.drops["foreign_source"] == 3
+
+
+def test_relay_listen_needs_a_live_record_its_sender_owns() -> None:
+    from hsync_rendezvous.core.relay import RelayHandoff
+
+    h = make_handler()
+    with frozen_clock(1_000.0):
+        # No record at all: nothing to listen for.
+        assert send(h, relay_listen_frame(), peer_ip="198.51.100.7", peer_port=1) is None
+        send(h, register_frame(), peer_ip="198.51.100.7", peer_port=1)
+        owner = h.handle(json.dumps(relay_listen_frame()), peer_ip="198.51.100.7", peer_port=1)
+        assert isinstance(owner, RelayHandoff)
+    with frozen_clock(1_070.0):
+        # Ownership follows liveness: an expired record opens no listener.
+        assert send(h, relay_listen_frame(), peer_ip="198.51.100.7", peer_port=1) is None
+
+
+def test_relay_listen_on_a_protected_bucket_accepts_a_token_holder() -> None:
+    """A token authenticates bucket membership from any source, like register."""
+    from hsync_rendezvous.core.relay import RelayHandoff
+
+    h = make_handler(protected=("shared",))
+    token = derive_bucket_token(b"kshared", "shared")
+    send(h, register_frame(token=token), peer_ip="198.51.100.7", peer_port=1)
+    reply = h.handle(
+        json.dumps(relay_listen_frame(token=token)), peer_ip="203.0.113.9", peer_port=2
+    )
+    assert isinstance(reply, RelayHandoff)

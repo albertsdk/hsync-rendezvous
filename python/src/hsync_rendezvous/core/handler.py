@@ -408,9 +408,15 @@ class RendezvousHandler:
                 return refused
         if self._authorize(model.bucket, model.bucket_token, peer_ip) != "ok":
             return self._relay_refusal("token_required", None)
-        if isinstance(model, RdvRelayListen) and not self._may_replace(
+        if isinstance(model, RdvRelayListen) and not self._may_listen(
             model.cid, model.bucket, model.group, peer_ip
         ):
+            self._drop_foreign_source(
+                "relay_listen dropped foreign-source",
+                cid=model.cid,
+                bucket=model.bucket,
+                peer=f"{peer_ip}:{peer_port}",
+            )
             return None
         return RelayHandoff(model)
 
@@ -584,6 +590,18 @@ class RendezvousHandler:
         if record is None or record.ip == peer_ip:
             return True
         return self.auth.gates(bucket)
+
+    def _may_listen(self, cid: str, bucket: str, group: str | None, peer_ip: str) -> bool:
+        """Whether ``peer_ip`` may open the relay listener of ``(cid, bucket, group)``.
+
+        A listener exists only for a **live** record its sender owns (same
+        source IP, or a token-authorized frame on a gated bucket): without the
+        record requirement anyone could claim the listener of a CID that is not
+        registered under that exact key and receive the sessions addressed to it.
+        """
+        if self.routing.get(cid, bucket, group) is None:
+            return False
+        return self._may_replace(cid, bucket, group, peer_ip)
 
     def _leave(self, model: RdvLeave, peer_ip: str) -> None:
         """Remove the record; unauthorized departures are silently ignored.

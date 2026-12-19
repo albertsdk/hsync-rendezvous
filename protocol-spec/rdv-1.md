@@ -173,20 +173,24 @@ listener's control "stream" and each attach are separate connections).
   stream of the registration: the node pushes one `relay_incoming` per requester,
   and the peer answers with `relay_ping` lines (no reply) to keep the control
   connection alive while no session runs (over QUIC it keeps the QUIC connection
-  from idling out; over TLS/TCP it keeps the same stream from the idle timer). A
-  second `relay_listen` for the same `(cid, bucket)` from the same content
-  replaces the previous control stream.
+  from idling out; over TLS/TCP it keeps the same stream from the idle timer).
+  Listeners are keyed `(cid, bucket, group)`, like the routing record; a second
+  `relay_listen` for the same key from the record's owner replaces the previous
+  control stream.
 - **Requester**: opens a **fresh** stream and sends `relay_connect` with the
-  `target_cid` it wants to reach. The node answers `relay_ok{relay_id}` on that
+  `target_cid` it wants to reach and the `group` it discovered it in (only the
+  listener of that `(target_cid, bucket, group)` is reached). The node answers `relay_ok{relay_id}` on that
   same stream; from that byte on the stream is opaque in both directions. A
   refusal is `relay_error` followed by a close.
 - **Attach**: for each `relay_incoming`, the listener opens a **fresh** stream
   whose first line is `relay_attach{relay_id}`; every following byte is opaque.
   The node bridges the two streams with a fixed 64 KiB buffer and `drain()` on
   both sides (backpressure reaches the real sender).
-- **Authorization**: `relay_listen` is accepted only from the current owner of the
-  `(cid, bucket, group)` record (the same source-IP-or-token rule `register`
-  uses), so a peer cannot open a relay in another peer's name; `relay_connect`,
+- **Authorization**: `relay_listen` is accepted only for a **live**
+  `(cid, bucket, group)` record its sender owns (the same source-IP-or-token rule
+  `register` uses); without such a record the frame is silently dropped, so a
+  peer cannot open a relay in another peer's name, not even under a group the
+  victim never registered in; `relay_connect`,
   `relay_attach` and `relay_listen` all carry the optional `bucket_token` and are
   refused uniformly (`token_required`) on protected/private buckets;
   `relay_attach` must also match the `relay_id`, the listener `cid`/`bucket` and
