@@ -319,7 +319,8 @@ The monorepo `p2p`/rendezvous migration is **complete**:
   **election advertisement** (`server_ready`/`prefer_master`/`never_master`/`inbound`/
   `epoch`/`sync_direction`) relayed the same way so a rendezvous-discovered
   peer ranks in the client's master election exactly like an mDNS-discovered one
-  (decision 31); the
+  (decision 31), signed by the optional group-key `adv_mac` the node relays
+  blind (decision 90); the
   rendezvous's opt-in **debug operation log** (decision 25); client `hsync p2p`
   with both rendezvous plans and its black-box suite; desktop mode, wd-os5
   packaging; the peer data-plane protocol is `p2p/1`.

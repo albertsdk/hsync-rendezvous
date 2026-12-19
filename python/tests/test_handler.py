@@ -1105,6 +1105,7 @@ def test_wire_serialization_is_compact_and_spec_ordered() -> None:
         "inbound",
         "epoch",
         "sync_direction",
+        "adv_mac",
     ]
     assert decoded_ok["peers"][0]["endpoints"][0]["host"] == "198.51.100.7"
     assert decoded_ok["peers"][0]["capacity"] == 20  # relayed advisory hint
@@ -1576,3 +1577,39 @@ def test_relay_listen_on_a_protected_bucket_accepts_a_token_holder() -> None:
         json.dumps(relay_listen_frame(token=token)), peer_ip="203.0.113.9", peer_port=2
     )
     assert isinstance(reply, RelayHandoff)
+
+
+# --- adv_mac: relayed verbatim, shape-checked, never interpreted -------------
+
+ADV_MAC = "248d9b3abc090027df1411066bb5e87285ed70f6c113ab1a40a06bfead9a4cb0"
+
+
+def test_adv_mac_is_relayed_verbatim_to_queriers() -> None:
+    h = make_handler()
+    send(h, register_frame(adv_mac=ADV_MAC), peer_ip="198.51.100.7", peer_port=1)
+    send(h, register_frame(cid=CID2), peer_ip="198.51.100.8", peer_port=1)
+    response = decoded(send(h, query_frame(), peer_ip="10.0.0.1", peer_port=1))
+    relayed = {peer["cid"]: peer for peer in response["peers"]}
+    assert relayed[CID]["adv_mac"] == ADV_MAC
+    assert relayed[CID2]["adv_mac"] is None  # absent: relayed as null
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [ADV_MAC.upper(), ADV_MAC[:-1], ADV_MAC + "0", "g" * 64, 7],
+)
+def test_a_malformed_adv_mac_invalidates_the_register(bad: object) -> None:
+    h = make_handler()
+    assert send(h, register_frame(adv_mac=bad), peer_ip="198.51.100.7", peer_port=1) is None
+    assert h.routing.count(bucket="shared") == 0
+    assert h.stats.drops["invalid_frame"] == 1
+
+
+def test_refresh_cannot_change_the_adv_mac() -> None:
+    h = make_handler()
+    send(h, register_frame(adv_mac=ADV_MAC), peer_ip="198.51.100.7", peer_port=1)
+    forged = refresh_frame()
+    forged["adv_mac"] = "0" * 64
+    assert send(h, forged, peer_ip="198.51.100.7", peer_port=1) is None  # extra field
+    record = h.routing.get(CID, "shared", "home")
+    assert record is not None and record.adv_mac == ADV_MAC

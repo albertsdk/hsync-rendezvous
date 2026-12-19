@@ -142,6 +142,7 @@ def peer_fragment(record: PeerRecord) -> bytes:
         inbound=record.inbound,
         epoch=record.epoch,
         sync_direction=record.sync_direction,
+        adv_mac=record.adv_mac,
     )
     fragment = RDV_PEER_ADAPTER.dump_json(peer)
     record.wire = fragment

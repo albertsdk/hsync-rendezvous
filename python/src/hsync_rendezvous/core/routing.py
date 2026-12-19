@@ -65,6 +65,7 @@ class PeerRecord:
     inbound: bool = False
     epoch: int = 0
     sync_direction: SyncDirection = "bidirectional"
+    adv_mac: str | None = None
     expires_at: float = field(default_factory=lambda: time.monotonic() + DEFAULT_TTL)
     # Materialized wire projection, lazily built by ``wire.peer_fragment`` and kept
     # as pre-serialized JSON bytes rather than the pydantic ``RdvPeer`` model:
@@ -112,6 +113,7 @@ class PeerRecord:
             inbound=model.inbound,
             epoch=model.epoch,
             sync_direction=model.sync_direction,
+            adv_mac=model.adv_mac,
         )
 
 

@@ -22,7 +22,11 @@ from hsync_common.endpoint import is_valid_endpoint_host
 from hsync_common.ids import CID_PATTERN
 from hsync_common.path_validation import is_valid_bucket_name
 from hsync_common.protocol.pairing import parse_fingerprint
-from hsync_common.protocol.rdv_tokens import BUCKET_TOKEN_LEN, is_valid_bucket_token
+from hsync_common.protocol.rdv_tokens import (
+    BUCKET_TOKEN_LEN,
+    is_valid_advertisement_mac,
+    is_valid_bucket_token,
+)
 from hsync_common.protocol.rendezvous import CAPACITY_MAX as CAPACITY_MAX
 from hsync_common.protocol.rendezvous import CONNECTED_MAX as CONNECTED_MAX
 from hsync_common.protocol.rendezvous import PROTOCOL_VERSION_RDV as PROTOCOL_VERSION_RDV
@@ -156,6 +160,19 @@ BucketToken = Annotated[
     ),
 ]
 
+# Group-key MAC over the peer's identity and election advertisement. The node
+# cannot verify it (it holds no key for an open bucket) and relays it verbatim;
+# only the shape is enforced, so it never becomes an unbounded relay field.
+AdvMac = Annotated[
+    str,
+    AfterValidator(
+        _validated_string(
+            check=is_valid_advertisement_mac,
+            error="adv_mac must be 64 lowercase hex characters",
+        )
+    ),
+]
+
 
 # Canonical endpoint-host field type, applied to every advertised ``host``: an
 # ``endpoints[]`` host is relayed to third parties and dialed by them, so only
@@ -256,6 +273,8 @@ class RdvRegister(_GroupBucketFrame):
     node never interprets them; they are not authenticated and not authoritative
     (the data plane authenticates identity by certificate pinning). A changed
     advertisement requires a new ``register`` — ``refresh`` never mutates them.
+    ``adv_mac`` is the group-key MAC over them, relayed verbatim for the
+    key-holding clients to verify.
     """
 
     type: Literal["register"]
@@ -270,6 +289,7 @@ class RdvRegister(_GroupBucketFrame):
     inbound: bool = False
     epoch: int = Field(default=0, ge=0, le=EPOCH_MAX)
     sync_direction: SyncDirection = "bidirectional"
+    adv_mac: AdvMac | None = None
 
 
 class RdvRefresh(_GroupBucketFrame):
@@ -329,8 +349,8 @@ class RdvPeer(_StrictModel):
     The election-advertisement fields are the peer's own ``register`` values
     (documented defaults when it advertised none), relayed verbatim so the
     requester's master election sees the same inputs a mDNS-discovered peer
-    would provide. They are unauthenticated claims — the data plane
-    authenticates identity by certificate pinning.
+    would provide. The node does not authenticate them: ``adv_mac`` (when the
+    peer sent one) lets a key-holding requester do it.
     """
 
     cid: str = Field(pattern=CID_PATTERN)
@@ -348,6 +368,7 @@ class RdvPeer(_StrictModel):
     inbound: bool = False
     epoch: int = Field(default=0, ge=0, le=EPOCH_MAX)
     sync_direction: SyncDirection = "bidirectional"
+    adv_mac: AdvMac | None = None
 
 
 class RdvRelayListen(_GroupBucketFrame):

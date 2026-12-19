@@ -129,7 +129,7 @@ needs no inbound observation on a stream it initiated.
 
 | Frame | Payload |
 |---|---|
-| `register` | `{protocol_version:"rdv/1", type:"register", cid, bucket, group?, bucket_token?, cert_fp, version, capacity?, endpoints?:[{proto:"tcp"\|"udp", host, port}], connected?, server_ready?, prefer_master?, never_master?, inbound?, epoch?, sync_direction?}` |
+| `register` | `{protocol_version:"rdv/1", type:"register", cid, bucket, group?, bucket_token?, cert_fp, version, capacity?, endpoints?:[{proto:"tcp"\|"udp", host, port}], connected?, server_ready?, prefer_master?, never_master?, inbound?, epoch?, sync_direction?, adv_mac?}` |
 | `refresh` | `{protocol_version:"rdv/1", type:"refresh", cid, bucket, group?, bucket_token?, connected?}` |
 | `leave` | `{protocol_version:"rdv/1", type:"leave", cid, bucket, bucket_token?}` |
 | `query` | `{protocol_version:"rdv/1", type:"query", bucket, group?, bucket_token?, limit?}` |
@@ -143,7 +143,7 @@ needs no inbound observation on a stream it initiated.
 | Frame | Payload |
 |---|---|
 | `ack` | `{protocol_version:"rdv/1", type:"ack", observed_endpoint:{proto:"udp"\|"tcp", ip, port}, ttl, server_time, retry_after?}` (STUN-echo; `proto` is the transport the frame arrived on) |
-| `response` | `{protocol_version:"rdv/1", type:"response", peers:[{cid, endpoints:[{proto:"tcp"\|"udp", host, port}], cert_fp, bucket, group?, version, capacity, connected, reachable, server_ready, prefer_master, never_master, inbound, epoch, sync_direction}], count, ttl}` or `{peers: [], count: 0, error:"token_required"\|"rate_limited"\|"overloaded", retry_after?}` |
+| `response` | `{protocol_version:"rdv/1", type:"response", peers:[{cid, endpoints:[{proto:"tcp"\|"udp", host, port}], cert_fp, bucket, group?, version, capacity, connected, reachable, server_ready, prefer_master, never_master, inbound, epoch, sync_direction, adv_mac}], count, ttl}` or `{peers: [], count: 0, error:"token_required"\|"rate_limited"\|"overloaded", retry_after?}` |
 | `relay_listening` | `{protocol_version:"rdv/1", type:"relay_listening", ttl}` (§Data relay) |
 | `relay_incoming` | `{protocol_version:"rdv/1", type:"relay_incoming", relay_id, cid, expires_in}` (§Data relay) |
 | `relay_ok` | `{protocol_version:"rdv/1", type:"relay_ok", relay_id}` (§Data relay) |
@@ -233,7 +233,8 @@ listener's control "stream" and each attach are separate connections).
   incumbents the higher term keeps the role, so a partition heal has a
   deterministic winner (ADR-0055 in `hsync-common`) — and `sync_direction`
   expresses the bidirectional preference. No field is a timestamp: the election
-  never reads a clock (ADR-0054 in `hsync-common`). The node never interprets them, never orders the sample by them, and they are **not authenticated**: a peer may claim any value, and the data plane authenticates its identity by certificate pinning. Like `capacity`, a changed value requires a new `register` — `refresh` never mutates them.
+  never reads a clock (ADR-0054 in `hsync-common`). The node never interprets them, never orders the sample by them, and they are **not authenticated by the node**: a peer may claim any value, and the data plane authenticates its identity by certificate pinning. Like `capacity`, a changed value requires a new `register` — `refresh` never mutates them.
+- **`adv_mac` (advertisement MAC)**: optional, 64 lowercase hex characters — `HMAC-SHA256` keyed with the client's group key over `cid`, `bucket`, `group`, `cert_fp` and the election advertisement (construction and vectors: `hsync-common` `protocol.rdv_tokens::advertisement_mac`, fixture `p2p-rendezvous-adv-mac.json`). The node never holds the key: it checks only the shape (any other value makes the `register` invalid), copies it verbatim onto the record and echoes it on every `query` peer (`null` when the peer sent none); `refresh` never changes it. A client holding the group key honours a rendezvous peer's election advertisement only when the MAC verifies; otherwise it treats the peer as non-electable (`server_ready`/`prefer_master`/`inbound` `false`, `never_master` `true`, `epoch` `0`), so a forged `register` on an open bucket cannot win the master election.
 
 ## Auth — bucket tokens: protected buckets and private nodes
 

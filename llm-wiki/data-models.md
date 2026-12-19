@@ -19,7 +19,7 @@ guesses the frame kind from the payload shape.
 
 | Frame | Direction | Model | Fields (beyond the header) |
 |---|---|---|---|
-| `register` | client → server | `RdvRegister` (`python/src/hsync_rendezvous/protocol/frames.py::RdvRegister`) | `cid`, `bucket`, `group?`, `bucket_token?`, `cert_fp`, `version`, `capacity`, `endpoints[]`, `connected?`, `server_ready?`, `prefer_master?`, `never_master?`, `inbound?`, `epoch?`, `sync_direction?` |
+| `register` | client → server | `RdvRegister` (`python/src/hsync_rendezvous/protocol/frames.py::RdvRegister`) | `cid`, `bucket`, `group?`, `bucket_token?`, `cert_fp`, `version`, `capacity`, `endpoints[]`, `connected?`, `server_ready?`, `prefer_master?`, `never_master?`, `inbound?`, `epoch?`, `sync_direction?`, `adv_mac?` |
 | `refresh` | client → server | `RdvRefresh` (`python/src/hsync_rendezvous/protocol/frames.py::RdvRefresh`) | `cid`, `bucket`, `group?`, `bucket_token?`, `connected?` |
 | `leave` | client → server | `RdvLeave` (`python/src/hsync_rendezvous/protocol/frames.py::RdvLeave`) | `cid`, `bucket`, `bucket_token?` |
 | `query` | client → server | `RdvQuery` (`python/src/hsync_rendezvous/protocol/frames.py::RdvQuery`) | `bucket`, `group?`, `bucket_token?`, `limit` (1–50, default 20) |
@@ -52,7 +52,9 @@ Defaults when a peer advertises none: `false`, `false`, `false`, `false`, `0`
 (`SyncDirection`, `python/src/hsync_rendezvous/protocol/frames.py::SyncDirection`). The node never interprets them, never orders the
 sample by them, and they are **not authenticated** (the data plane authenticates
 identity by certificate pinning). Like `capacity`, a changed value requires a new
-`register` — `refresh` never mutates them.
+`register` — `refresh` never mutates them. The optional `adv_mac` (`AdvMac`) is the
+group-key MAC over the advertisement (decision #90): stored on
+`PeerRecord.adv_mac` and echoed verbatim, never verified by the node.
 
 `reachable` is derived from `bool(endpoints)` at `register` time: it is `true` only
 for a peer that advertised at least one listen endpoint (it can act as a data-plane
@@ -79,7 +81,7 @@ The relayed list is advisory and unauthenticated, like the other peer fields.
 | `Endpoint` (`python/src/hsync_rendezvous/protocol/frames.py::Endpoint`) | `RdvRegister.endpoints[]` | `proto` (`tcp`/`udp`), `host`, `port` |
 | `ObservedEndpoint` (`python/src/hsync_rendezvous/protocol/frames.py::ObservedEndpoint`) | `RdvAck.observed_endpoint` | `proto`, `ip`, `port` (STUN-echo of the source) |
 | `RelayId` (`python/src/hsync_rendezvous/protocol/frames.py::RelayId`) | `RdvRelayAttach.relay_id`, `RdvRelayIncoming.relay_id`, `RdvRelayOk.relay_id` | 32 lowercase hex characters (16 random bytes, minted per pairing) |
-| `RdvPeer` (`python/src/hsync_rendezvous/protocol/frames.py::RdvPeer`) | `response.peers[]` | `cid`, `endpoints[]`, `cert_fp`, `bucket`, `group?`, `version`, `capacity`, `reachable`, `server_ready`, `prefer_master`, `never_master`, `inbound`, `epoch`, `sync_direction` |
+| `RdvPeer` (`python/src/hsync_rendezvous/protocol/frames.py::RdvPeer`) | `response.peers[]` | `cid`, `endpoints[]`, `cert_fp`, `bucket`, `group?`, `version`, `capacity`, `reachable`, `server_ready`, `prefer_master`, `never_master`, `inbound`, `epoch`, `sync_direction`, `adv_mac` (`null` when absent) |
 
 The client→server frames are dispatched in one pass by the discriminated union
 `RdvFrame = Annotated[RdvRegister | RdvRefresh | RdvLeave | RdvQuery,
@@ -95,6 +97,7 @@ excluded from the union: they are never validated on the input path.
 | `CID_PATTERN` | imported from `hsync_common.ids` (`hsync-common/hsync_common/ids.py::CID_PATTERN`) | `^[A-Za-z0-9]{21}$` — **SSOT import** (hsync-common), pinned to the rdv/1 spec value by `test_cid_pattern_matches_boot1_spec` |
 | `BucketName` | `protocol/frames.py` | canonical HSYNC bucket name via `hsync_common.path_validation.is_valid_bucket_name` (`[A-Za-z0-9]` with `-`/`_` in the middle, 1..63) — applied to every wire `bucket` |
 | `BucketToken` | `protocol/frames.py` | 64 lowercase hex characters (grammar `_BUCKET_TOKEN_RE`, `BUCKET_TOKEN_LEN`) — enforced as a wire-model validator (decision #46), so a token outside the key-derivation domain is an invalid frame, not a failed-token attempt |
+| `AdvMac` | `protocol/frames.py` | 64 lowercase hex characters (`hsync_common.protocol.rendezvous.is_valid_advertisement_mac`) — the election-advertisement MAC; shape-checked and relayed verbatim, never verified by the node (no key) |
 | `BUCKET_TOKEN_LEN` | `protocol/frames.py` | 64 (lowercase hex = `hex(32 bytes)`), derived as `HMAC-SHA256(key, "rdv/1" || bucket)[:32]` |
 | `BucketProto` | `protocol/frames.py` | `Literal["tcp", "udp"]` |
 | `CAPACITY_MAX` | `hsync_common/protocol/rendezvous.py` (re-exported by `protocol/frames.py`) | 32 — upper bound of the advisory `capacity` hint (`0` = not a seeder); mirrors `serve_slots` |
@@ -107,7 +110,7 @@ excluded from the union: they are never validated on the input path.
 
 | Structure | Location | Role |
 |---|---|---|
-| `PeerRecord` | `python/src/hsync_rendezvous/core/routing.py::PeerRecord` | RAM-only routing entry keyed `(cid, bucket, group)`; carries the observed source `ip` (record ownership), `capacity` (advisory hint), `expires_at` (TTL), the advertised endpoints as wire-agnostic `(proto, host, port)` tuples (`EndpointTuple`, `python/src/hsync_rendezvous/core/routing.py::EndpointTuple`) and a lazily-built cached `wire` fragment (`bytes | None`, the serialized `RdvPeer`) |
+| `PeerRecord` | `python/src/hsync_rendezvous/core/routing.py::PeerRecord` | RAM-only routing entry keyed `(cid, bucket, group)`; carries the observed source `ip` (record ownership), `capacity` (advisory hint), `expires_at` (TTL), the advertised endpoints as wire-agnostic `(proto, host, port)` tuples (`EndpointTuple`, `python/src/hsync_rendezvous/core/routing.py::EndpointTuple`) the verbatim `adv_mac` (or `None`) and a lazily-built cached `wire` fragment (`bytes | None`, the serialized `RdvPeer`) |
 | `RoutingTable` | `python/src/hsync_rendezvous/core/routing.py::RoutingTable` | In-memory registry (`upsert`→`bool`/`remove`/`get`/`prune`/`sample`/`count`/`source_ips`); never persisted, single-thread (no lock: one event loop). `upsert` returns `False` above a host-derived `max_records` ceiling, a `max_records_per_bucket` ceiling (the one a registrant cannot rotate around, since `group` is free-form) or a `max_records_per_group` ceiling (so one sample cannot be saturated), so the handler can apply backpressure. `get` returns only an **active** record, so a TTL lapse frees the key and never revives through `refresh`. Backed by three secondary indexes — `_by_group` (bucket+group → the key tuple for a singleton group, or a list only on a second peer; O(1) `sample`), `_by_cid` (cid+bucket → the key tuple, or a set only for a multi-group peer; O(1) `remove`), `_pos` (key → list position for O(1) swap-remove, populated only while a group is a list) — plus the `_per_bucket` counter. `prune` rebuilds the indexes in bulk when ≥ 50% of records expire, else removes incrementally. |
 | `TokenBucketLimiter` | `hsync-common/hsync_common/ratelimit.py` (re-exported at `python/src/hsync_rendezvous/core/ratelimit.py`) | Shared in-memory token bucket SSOT (also used by `hsync-client`) for the per-IP/per-(IP, bucket) rate limits; `has_tokens` is a non-consuming peek used by the pre-parse malformed-frame gate; `max_keys` evicts the least-recently-used key on insert and `evict_stale` drops fully-refilled buckets, bounding key-state growth |
 | `ResourceLimits` | `python/src/hsync_rendezvous/core/resources.py` | Host-derived ceilings (`max_peer_records`, `max_records_per_bucket`, `max_records_per_group`, `max_limiter_keys`, `max_active_connections`, `max_active_connections_per_ip`) from available RAM (the process's own cgroup limit, then `MemAvailable`, then sysconf) and CPU count; `detect()` is read-only/best-effort with a conservative fallback |

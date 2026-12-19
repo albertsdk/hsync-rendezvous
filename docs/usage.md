@@ -322,11 +322,18 @@ master election they would run on a local network:
 - No field is a timestamp: the client election never reads a clock, so a
   skewed clock cannot win mastership.
 
-Like `capacity`, the advertisement is **advisory only**: it is not
-authenticated, the node never interprets it, and the data plane still
-authenticates every peer by TLS certificate pinning. A changed value (a device
-becoming master, or giving the role up) is published with a new `register`;
-`refresh` never alters it.
+Like `capacity`, the advertisement is **advisory** for the node: it never
+interprets it, and the data plane still authenticates every peer by TLS
+certificate pinning. A changed value (a device becoming master, or giving the
+role up) is published with a new `register`; `refresh` never alters it.
+
+A device configured with a group key also signs its advertisement with
+`adv_mac`, a MAC the node cannot compute or check (it never holds the key): the
+node only checks its format and relays it unchanged. Devices that share the key
+honour another device's advertisement only when its `adv_mac` verifies, so a
+stranger who registers on an open bucket can be listed but can never become
+the master. Devices without a group key cannot tell a forged advertisement
+from a real one: configure a group key on every device that uses a public node.
 
 ## Privacy and anonymity model
 
