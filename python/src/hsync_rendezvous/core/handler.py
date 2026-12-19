@@ -279,7 +279,7 @@ class RendezvousHandler:
         # stay silently dropped and are bounded by their own budget).
         refused = self._charge_or_refuse(
             self.rate_limits.ops_ip,
-            peer_ip,
+            self.rate_limits.ip_key(peer_ip),
             name="ops_ip",
             peer=f"{peer_ip}:{peer_port}",
         )
@@ -669,7 +669,7 @@ class RendezvousHandler:
             # the bucket namespace to enumerate the peer population.
             refused = self._charge_or_refuse(
                 self.rate_limits.query_ip,
-                peer_ip,
+                self.rate_limits.ip_key(peer_ip),
                 name="query_ip",
                 bucket=model.bucket,
                 peer=peer_ip,

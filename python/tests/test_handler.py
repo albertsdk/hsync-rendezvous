@@ -636,6 +636,30 @@ def test_bad_token_attempts_rate_limited_per_ip() -> None:
     assert response["error"] == "rate_limited"
 
 
+def test_rotating_addresses_inside_one_ipv6_slash_64_share_the_rate_limits() -> None:
+    """Regression: a host could mint a fresh per-IP budget per address of its /64."""
+    from hsync_rendezvous.core.handler import BAD_TOKEN_IP_LIMIT
+
+    h = make_handler(protected=("shared",))
+    for index in range(BAD_TOKEN_IP_LIMIT):
+        response = decoded(
+            send(h, query_frame(token="0" * 64), peer_ip=f"2001:db8:5::{index + 1:x}", peer_port=1)
+        )
+        assert response is not None and response["error"] == "token_required"
+    rotated = decoded(send(h, query_frame(token="0" * 64), peer_ip="2001:db8:5::ffff", peer_port=1))
+    assert rotated is not None and rotated["error"] == "rate_limited"
+    other = decoded(send(h, query_frame(token="0" * 64), peer_ip="2001:db8:6::1", peer_port=1))
+    assert other is not None and other["error"] == "token_required"
+
+
+def test_record_ownership_stays_bound_to_the_exact_address() -> None:
+    """Aggregation is for budgets only: a /64 neighbour cannot take over a record."""
+    h = make_handler()
+    send(h, register_frame(cid=CID2), peer_ip="2001:db8:5::1", peer_port=1)
+    send(h, register_frame(cid=CID2, port=7777), peer_ip="2001:db8:5::2", peer_port=1)
+    assert h.routing.source_ips(CID2, "shared") == ["2001:db8:5::1"]
+
+
 def test_leave_removes_record_anonymously() -> None:
     h = make_handler()
     ack = decoded(send(h, register_frame(), peer_ip="10.0.0.1", peer_port=1))

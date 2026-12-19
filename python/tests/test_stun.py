@@ -188,6 +188,18 @@ class TestStunResponder:
 
         assert len(sent) == 2
 
+    def test_an_ipv6_slash_64_is_one_source(self):
+        """Regression: rotating addresses inside a /64 multiplied the amplification budget."""
+        sent: list[tuple[bytes, object]] = []
+        responder = StunResponder(rate=0.001, burst=1, max_sources=8)
+
+        responder.handle(_binding_request(), ("2001:db8:7::1", 51820), _Transport(sent))
+        responder.handle(_binding_request(), ("2001:db8:7::2", 51820), _Transport(sent))
+        responder.handle(_binding_request(), ("2001:db8:8::1", 51820), _Transport(sent))
+
+        assert len(sent) == 2
+        assert responder.dropped == 1
+
     def test_an_oversized_request_is_rejected(self):
         """A bound on the declared length keeps junk from being answered."""
         request = struct.pack("!HH", 0x0001, 100) + COOKIE + TXID + b"\x00" * 100

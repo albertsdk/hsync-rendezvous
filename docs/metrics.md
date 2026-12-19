@@ -101,6 +101,7 @@ replaced by another:
   `register_pair`, `relay_connect_pair`, `relay_listen_pair`, `bad_token_ip`
   (failed-token attempts) or `parse_ip` (malformed frames).
 * `reason` (drops) is one of `invalid_frame`, `oversized_frame`,
+  `session_timeout` (a session's request phase reached its absolute deadline),
   `pre_parse_gate` (the malformed-frame budget is exhausted, so the source's
   frames are dropped before validation), `foreign_source` (a source tried to
   touch a record it does not own, or to open a relay listener without owning a

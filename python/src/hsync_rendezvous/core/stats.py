@@ -85,6 +85,7 @@ LIMITERS: tuple[str, ...] = tuple(get_args(LimitName))
 DropReason = Literal[
     "invalid_frame",
     "oversized_frame",
+    "session_timeout",
     "pre_parse_gate",
     "foreign_source",
     "relay_attach_refused",

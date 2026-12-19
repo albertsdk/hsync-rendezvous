@@ -68,7 +68,7 @@ class Listener:
 class Pending:
     listener: Listener
     dialer_cid: str
-    dialer_ip: str
+    dialer_source: str
     dialer_reader: ByteReader
     dialer_writer: ByteWriter
     bucket: str

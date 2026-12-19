@@ -51,6 +51,17 @@ MAX_RELAY_STREAMS_PER_CONNECTION = 32
 # capped relayed throughput well under the per-stream allowance.
 MAX_DATA_BYTES = MAX_RELAY_STREAMS_PER_CONNECTION * MAX_STREAM_DATA_BYTES
 
+# Read deadlines of the rdv/1 request phase (both transports, and the relay
+# listener's control line). The idle timer restarts on every received byte, so
+# alone it never ends a session that trickles: FRAME_READ_TIMEOUT bounds one
+# frame from its first byte to its newline, and SESSION_TIMEOUT bounds the whole
+# NDJSON phase of a session (reads and the response writes, which a peer that
+# never reads would otherwise stall in drain()). A client exchanges one frame
+# per session and a relay session leaves this phase at its hand-off, so neither
+# bound is reached by a legitimate peer.
+FRAME_READ_TIMEOUT = 10.0
+SESSION_TIMEOUT = 60.0
+
 # One TLS/TCP connection = one rdv/1 session. Bounded handshake so a stalled TLS
 # handshake (slow-loris, a dead client) cannot pin the guard's active slot
 # indefinitely. QUIC bounds the same hazard through aioquic's own handshake
@@ -75,6 +86,7 @@ STUN_MAX_REQUEST_BYTES = 64
 
 __all__ = [
     "CONNECTION_ACTIVE_MAX_PER_IP",
+    "FRAME_READ_TIMEOUT",
     "HANDSHAKE_BURST_PER_IP",
     "HANDSHAKE_RATE_PER_SECOND",
     "MAX_DATA_BYTES",
@@ -82,6 +94,7 @@ __all__ = [
     "MAX_RELAY_STREAMS_PER_CONNECTION",
     "MAX_SESSIONS_PER_CONNECTION",
     "MAX_STREAM_DATA_BYTES",
+    "SESSION_TIMEOUT",
     "STUN_BURST_PER_IP",
     "STUN_MAX_REQUEST_BYTES",
     "STUN_MAX_TRACKED_IPS",

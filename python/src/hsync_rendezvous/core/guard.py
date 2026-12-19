@@ -16,6 +16,7 @@ from hsync_rendezvous.core.limits import (
     HANDSHAKE_RATE_PER_SECOND,
 )
 from hsync_rendezvous.core.ratelimit import TokenBucketLimiter
+from hsync_rendezvous.core.source import source_key
 from hsync_rendezvous.core.stats import NodeStats
 
 __all__ = ["ConnectionGuard"]
@@ -32,7 +33,8 @@ class _PeerState:
 class ConnectionGuard:
     """Per-IP transport admission gate for one listener process (RAM only).
 
-    Two controls, both bound to the peer's source IP and never persisted
+    Two controls, both bound to the peer's source (``source_key``: the IPv4
+    address or the IPv6 /64) and never persisted
     (no-log): a token-bucket on new connections (the TLS handshake is the only
     step any RETRY-protected QUIC server cannot refuse for free) and a ceiling
     on simultaneously-open connections — per source IP and, when a process-wide
@@ -98,6 +100,7 @@ class ConnectionGuard:
         every transport.
         """
         now = time.monotonic() if now is None else now
+        peer_ip = source_key(peer_ip)
         entry = self._active.get(peer_ip)
         if entry is not None and entry.count >= self._active_max:
             return False
@@ -141,7 +144,7 @@ class ConnectionGuard:
         connection until it really closes (:meth:`release_metrics`).
         """
         self._admission_release(peer_ip, transport, now)
-        self._handshakes.refund(peer_ip)
+        self._handshakes.refund(source_key(peer_ip))
 
     def release_metrics(self, *, transport: str = "tcp") -> None:
         """Decrement the metric level for one closing exempted connection."""
@@ -150,7 +153,7 @@ class ConnectionGuard:
     def _admission_release(self, peer_ip: str, transport: str, now: float | None) -> None:
         self._total_active = max(0, self._total_active - 1)
         self._per_transport[transport] = max(0, self._per_transport.get(transport, 0) - 1)
-        entry = self._active.get(peer_ip)
+        entry = self._active.get(source_key(peer_ip))
         if entry is None:
             return
         entry.count = max(0, entry.count - 1)
@@ -169,8 +172,8 @@ class ConnectionGuard:
         return self._per_transport.get(transport, 0)
 
     def open_count(self, peer_ip: str) -> int:
-        """Active connections currently accounted for (``0`` when unknown)."""
-        entry = self._active.get(peer_ip)
+        """Active connections accounted to ``peer_ip``'s source (``0`` when unknown)."""
+        entry = self._active.get(source_key(peer_ip))
         return entry.count if entry is not None else 0
 
     def total_count(self) -> int:

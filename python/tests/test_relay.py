@@ -165,6 +165,29 @@ async def test_without_a_listener_the_requester_is_refused() -> None:
     assert registry.sessions == 0
 
 
+async def test_the_per_source_session_cap_spans_an_ipv6_slash_64() -> None:
+    """Regression: each address of a /64 got its own relay-session quota."""
+    registry = _registry(
+        quotas=RelayQuotas(max_sessions=4, max_sessions_per_ip=1, max_sessions_per_bucket=4)
+    )
+    _listener, listener_task = await _open_listener(registry)
+    first = Side()
+    first_task = asyncio.create_task(
+        registry.run(
+            _connect(), reader=first.to_server, writer=first.writer, peer_ip="2001:db8:9::1"
+        )
+    )
+    assert (await first.line())["type"] == "relay_ok"
+    second = Side()
+    await registry.run(
+        _connect(), reader=second.to_server, writer=second.writer, peer_ip="2001:db8:9::2"
+    )
+    assert (await second.line())["error"] == "overloaded"
+    for task in (listener_task, first_task):
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
 async def test_the_session_cap_answers_overloaded() -> None:
     """A node at its session ceiling refuses with ``overloaded``."""
     registry = _registry(

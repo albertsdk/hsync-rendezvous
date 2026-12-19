@@ -505,19 +505,31 @@ def test_guard_sweep_forgets_the_handshake_state_of_quiet_ips() -> None:
     """Regression: every source IP ever admitted stayed in the handshake map."""
     guard = ConnectionGuard(handshake_rate=1.0, handshake_burst=2, active_max=10)
     for index in range(100):
-        ip = f"2001:db8::{index:x}"
+        ip = f"2001:db8:{index:x}::1"
         assert guard.admit(ip, now=0.0)
         guard.release(ip, now=0.0)
     assert len(guard._handshakes._buckets) == 100
     assert guard.evict_stale(now=1.0) == 0  # buckets not refilled yet: kept
     guard.evict_stale(now=2.0)  # horizon = burst / rate
     assert len(guard._handshakes._buckets) == 0
-    assert guard.open_count("2001:db8::0") == 0
+    assert guard.open_count("2001:db8:0::1") == 0
 
 
 def test_guard_caps_the_tracked_source_population() -> None:
     """Source churn between two sweeps cannot grow the handshake map past the cap."""
     guard = ConnectionGuard(handshake_rate=1.0, handshake_burst=2, max_tracked_ips=8)
     for index in range(100):
-        assert guard.admit(f"2001:db8::{index:x}", now=0.0)
+        assert guard.admit(f"2001:db8:{index:x}::1", now=0.0)
     assert len(guard._handshakes._buckets) == 8
+
+
+def test_guard_budgets_one_ipv6_slash_64_as_one_source() -> None:
+    """Regression: every address of a /64 opened a fresh per-IP budget."""
+    guard = ConnectionGuard(handshake_rate=1.0, handshake_burst=100, active_max=2)
+    assert guard.admit("2001:db8:1:2::1", now=0.0)
+    assert guard.admit("2001:db8:1:2::2", now=0.0)
+    assert not guard.admit("2001:db8:1:2::3", now=0.0)
+    assert guard.open_count("2001:db8:1:2::ffff") == 2
+    assert guard.admit("2001:db8:1:3::1", now=0.0)
+    guard.release("2001:db8:1:2::2", now=0.0)
+    assert guard.admit("2001:db8:1:2::3", now=0.0)

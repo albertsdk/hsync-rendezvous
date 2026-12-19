@@ -40,6 +40,7 @@ import time
 from hsync_common.ratelimit import TokenBucket
 
 from hsync_rendezvous.core.diagnostics import debug_event, debug_log
+from hsync_rendezvous.core.limits import FRAME_READ_TIMEOUT
 from hsync_rendezvous.core.relay_state import (
     Listener as _Listener,
 )
@@ -55,6 +56,7 @@ from hsync_rendezvous.core.relay_state import (
 from hsync_rendezvous.core.relay_state import (
     RelayQuotas as RelayQuotas,
 )
+from hsync_rendezvous.core.source import source_key
 from hsync_rendezvous.core.stats import NodeStats
 from hsync_rendezvous.protocol.frames import (
     RdvError,
@@ -232,6 +234,7 @@ class RelayRegistry:
                         pending,
                         max_bytes=_CONTROL_FRAME_BYTES,
                         idle_timeout=self._idle_timeout,
+                        frame_timeout=FRAME_READ_TIMEOUT,
                     )
                 except FrameTooLarge:
                     # The control stream carries only keepalives, so an oversized
@@ -271,14 +274,15 @@ class RelayRegistry:
         if listener is None:
             await self._deny(writer, "relay_unavailable")
             return
-        if not self._admit(peer_ip, model.bucket):
+        source = source_key(peer_ip)
+        if not self._admit(source, model.bucket):
             await self._deny(writer, "overloaded")
             return
         relay_id = secrets.token_hex(RELAY_ID_BYTES)
         session = _Pending(
             listener=listener,
             dialer_cid=model.cid,
-            dialer_ip=peer_ip,
+            dialer_source=source,
             dialer_reader=reader,
             dialer_writer=writer,
             bucket=model.bucket,
@@ -453,7 +457,7 @@ class RelayRegistry:
 
     # -- quotas ----------------------------------------------------------------
 
-    def _admit(self, peer_ip: str, bucket: str) -> bool:
+    def _admit(self, source: str, bucket: str) -> bool:
         """Reserve one session slot, or report ``overloaded`` (node capacity).
 
         The global, per-source and per-bucket ceilings mirror the routing-table
@@ -462,12 +466,12 @@ class RelayRegistry:
         """
         if self._sessions >= self.quotas.max_sessions:
             return False
-        if self._per_ip.get(peer_ip, 0) >= self.quotas.max_sessions_per_ip:
+        if self._per_ip.get(source, 0) >= self.quotas.max_sessions_per_ip:
             return False
         if self._per_bucket.get(bucket, 0) >= self.quotas.max_sessions_per_bucket:
             return False
         self._sessions += 1
-        self._per_ip[peer_ip] = self._per_ip.get(peer_ip, 0) + 1
+        self._per_ip[source] = self._per_ip.get(source, 0) + 1
         self._per_bucket[bucket] = self._per_bucket.get(bucket, 0) + 1
         return True
 
@@ -478,7 +482,7 @@ class RelayRegistry:
         session.reserved = False
         self._sessions = max(0, self._sessions - 1)
         for counters, key in (
-            (self._per_ip, session.dialer_ip),
+            (self._per_ip, session.dialer_source),
             (self._per_bucket, session.bucket),
         ):
             current = counters.get(key, 0) - 1

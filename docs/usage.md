@@ -406,7 +406,13 @@ can rely on.
   cannot buffer unbounded input. A connection or handshake flood is throttled
   without external help (works with a bare listener, no firewall/nginx needed for
   per-source floods; a distributed volumetric attack still needs upstream
-  mitigation).
+  mitigation). Every per-source budget counts an IPv6 source as its whole /64
+  network, so a host cannot gain fresh budgets by rotating addresses inside it.
+- **Bounded sessions**: a request frame must arrive within a few seconds of its
+  first byte, and a session's request phase has an absolute lifetime, so a peer
+  that trickles bytes or never stops sending cannot hold a connection open
+  indefinitely. A data-relay session is not affected: it keeps its own idle
+  timeout and byte/bandwidth limits.
 - **Layered in-memory rate limits**, every window keyed by source address so one
   peer cannot exhaust another's budget: a per-IP admission bucket over every
   valid frame, per-`(IP, bucket)` windows for `register`/`refresh`, `query` and
