@@ -200,7 +200,10 @@ listener's control "stream" and each attach are separate connections).
 - **Bounds**: `relay_id` is 16 random bytes (32 lowercase hex). A session the
   listener does not attach within `expires_in` is dropped. Sessions are capped
   globally, per source IP and per bucket (host-derived, answered with
-  `overloaded`), throttled to an operator-set aggregate byte rate and closed at
+  `overloaded`), throttled to an operator-set aggregate byte rate — a hard cap
+  however many sessions run, shared equally among the requester sources (IPv4
+  address or IPv6 /64) currently relaying, so a source with many sessions gets
+  no more than one with a single session — and closed at
   an optional per-session byte ceiling; an idle session (no bytes either way for
   the configured idle timeout) is closed. `relay_connect` is rate-limited per
   `(IP, bucket)` like `query`, `relay_listen` like `register`.

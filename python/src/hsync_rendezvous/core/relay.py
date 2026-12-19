@@ -37,10 +37,9 @@ import asyncio
 import secrets
 import time
 
-from hsync_common.ratelimit import TokenBucket
-
 from hsync_rendezvous.core.diagnostics import debug_event, debug_log
 from hsync_rendezvous.core.limits import FRAME_READ_TIMEOUT
+from hsync_rendezvous.core.relay_shaper import RelayShaper
 from hsync_rendezvous.core.relay_state import (
     Listener as _Listener,
 )
@@ -141,16 +140,9 @@ class RelayRegistry:
         self._sessions = 0
         self._per_ip: dict[str, int] = {}
         self._per_bucket: dict[str, int] = {}
-        # Process-wide byte-rate shaper (shared token bucket): one second of
-        # bytes of burst, refilled at the configured rate.
-        self._bandwidth = (
-            TokenBucket(
-                capacity=float(quotas.bytes_per_second),
-                refill=float(quotas.bytes_per_second),
-                window=1.0,
-            )
-            if quotas.bytes_per_second
-            else None
+        # Aggregate byte-rate cap with a per-source fair share (relay_shaper).
+        self._shaper = (
+            RelayShaper(float(quotas.bytes_per_second)) if quotas.bytes_per_second else None
         )
 
     # -- introspection ---------------------------------------------------------
@@ -380,6 +372,8 @@ class RelayRegistry:
                 name="relay-forward-acceptor",
             ),
         ]
+        if self._shaper is not None:
+            self._shaper.open(session.dialer_source)
         watchdog = asyncio.create_task(self._idle_watch(session))
         # The watchdog is one of the awaited tasks: when it fires (idle past
         # the deadline) the pump unblocks and cancels the two forwards, so a
@@ -392,6 +386,8 @@ class RelayRegistry:
             for task in pump_tasks:
                 task.cancel()
             await asyncio.gather(*pump_tasks, return_exceptions=True)
+            if self._shaper is not None:
+                self._shaper.close(session.dialer_source)
             self.stats.relay_session_closed()
             debug_event(
                 "relay session close",
@@ -431,7 +427,7 @@ class RelayRegistry:
         """
         session_bytes = self.quotas.session_bytes
         stats = self.stats
-        bandwidth = self._bandwidth
+        shaper = self._shaper
         while True:
             try:
                 chunk = await reader.read(RELAY_BUFFER_BYTES)
@@ -445,8 +441,8 @@ class RelayRegistry:
                 debug_event("relay session byte cap", cid=session.dialer_cid, bytes=session.bytes)
                 return
             stats.relay_bytes(len(chunk))
-            if bandwidth is not None:
-                wait = bandwidth.charge(len(chunk))
+            if shaper is not None:
+                wait = shaper.charge(session.dialer_source, len(chunk))
                 if wait:
                     await asyncio.sleep(wait)
             try:

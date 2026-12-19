@@ -202,7 +202,8 @@ hsync-rendezvous run
 
 The client then logs `[RELAY]` on both sides and the sync proceeds through the
 node. The relay is bounded by default: set the aggregate rate with
-`--relay-bandwidth` (KiB/s, default 8192), the per-session ceiling with
+`--relay-bandwidth` (KiB/s, default 8192, split equally among the sources
+relaying at the same time), the per-session ceiling with
 `--relay-session-bytes` and the idle window with `--relay-idle-timeout` (default
 120 s). To keep a node discovery-only, start it with `--no-relay` (or
 `HSYNC_RENDEZVOUS_RELAY=0`): it answers every relay frame with

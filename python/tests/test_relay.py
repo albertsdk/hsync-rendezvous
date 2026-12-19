@@ -188,6 +188,59 @@ async def test_the_per_source_session_cap_spans_an_ipv6_slash_64() -> None:
         await asyncio.gather(task, return_exceptions=True)
 
 
+async def _relayed_pair(
+    registry: RelayRegistry, listener: Side, dialer_ip: str
+) -> tuple[Side, Side, list[asyncio.Task]]:
+    """Pair one requester from ``dialer_ip`` with the open listener."""
+    dialer = Side()
+    connect_task = asyncio.create_task(
+        registry.run(_connect(), reader=dialer.to_server, writer=dialer.writer, peer_ip=dialer_ip)
+    )
+    relay_id = (await listener.line())["relay_id"]
+    assert (await dialer.line())["type"] == "relay_ok"
+    acceptor = Side()
+    attach_task = asyncio.create_task(
+        registry.run(
+            _attach(CID, relay_id),
+            reader=acceptor.to_server,
+            writer=acceptor.writer,
+            peer_ip=LISTENER_IP,
+        )
+    )
+    return dialer, acceptor, [connect_task, attach_task]
+
+
+async def test_concurrent_sessions_stay_under_the_aggregate_bandwidth() -> None:
+    """Regression: a throttled chunk was sent unpaid, so N sessions got ~N x the cap."""
+    rate = 32 * 1024
+    registry = _registry(
+        quotas=RelayQuotas(
+            max_sessions=8, max_sessions_per_ip=8, max_sessions_per_bucket=8, bytes_per_second=rate
+        )
+    )
+    listener, listener_task = await _open_listener(registry)
+    tasks = [listener_task]
+    pairs = []
+    for index in range(4):
+        dialer, acceptor, pair_tasks = await _relayed_pair(
+            registry, listener, f"198.51.100.{index + 1}"
+        )
+        pairs.append((dialer, acceptor))
+        tasks.extend(pair_tasks)
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    for dialer, _acceptor in pairs:
+        dialer.send(b"z" * rate)
+    for _dialer, acceptor in pairs:
+        await asyncio.wait_for(acceptor.from_server.readexactly(rate), 10)
+    elapsed = loop.time() - started
+    # 4 s of traffic at the cap, one of which the burst absorbs.
+    assert elapsed >= 2.5, f"aggregate cap not enforced: {elapsed:.2f}s"
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+
 async def test_the_session_cap_answers_overloaded() -> None:
     """A node at its session ceiling refuses with ``overloaded``."""
     registry = _registry(
