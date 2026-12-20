@@ -22,6 +22,10 @@ surface:
   (`--public-host`), and the relay quotas (per-session byte cap, bandwidth
   shaping, banner advertisement, out-of-range refusals).
 
+`tests/test_bb_rendezvous_conformance.py` replays the generated conformance
+vectors in `fixtures/` (valid requests are answered, every invalid request is
+dropped without a reply and without closing the stream).
+
 They never import `hsync_rendezvous` or touch internal state. If the whole
 implementation were rewritten while keeping the same CLI + wire contract, the
 suite would still pass.

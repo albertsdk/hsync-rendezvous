@@ -13,16 +13,16 @@ import asyncio
 import json
 
 import pytest
-
-from hsync_rendezvous.core.relay import PrefixedReader, RelayHandoff, RelayQuotas, RelayRegistry
-from hsync_rendezvous.core.stats import NodeStats
-from hsync_rendezvous.protocol import relay_wire
-from hsync_rendezvous.protocol.frames import (
+from hsync_common.protocol.rendezvous import (
     RdvRelayAttach,
     RdvRelayConnect,
     RdvRelayListen,
     RdvRelayPing,
 )
+
+from hsync_rendezvous.core.relay import PrefixedReader, RelayHandoff, RelayQuotas, RelayRegistry
+from hsync_rendezvous.core.stats import NodeStats
+from hsync_rendezvous.protocol import relay_wire
 
 CID = "A1b2C3d4E5f6G7h8I9j0K"
 PEER_CID = "L0m1N2o3P4q5R6s7T8u9V"

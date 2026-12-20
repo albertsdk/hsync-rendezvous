@@ -1147,13 +1147,11 @@ def test_response_bytes_match_the_pydantic_serializer() -> None:
     """The hand-assembled response must stay byte-identical to the pydantic dump.
 
     ``_response`` concatenates cached peer fragments around a server-controlled
-    envelope; this pins that envelope against the test-side pydantic mirror
-    (``rdv_response``) so the wire format cannot drift.
+    envelope; this pins that envelope against the shared ``RdvResponse`` model so
+    the wire format cannot drift.
     """
+    from hsync_common.protocol.rendezvous import RDV_REPLY_ADAPTER, Endpoint, RdvPeer, RdvResponse
     from pydantic import TypeAdapter
-    from rdv_response import RDV_RESPONSE_ADAPTER, RdvResponse
-
-    from hsync_rendezvous.protocol.frames import Endpoint, RdvPeer
 
     peers = [
         RdvPeer(
@@ -1165,11 +1163,18 @@ def test_response_bytes_match_the_pydantic_serializer() -> None:
             version="1.0.0",
             capacity=20,
             connected=2,
+            reachable=True,
+            server_ready=False,
+            prefer_master=False,
+            never_master=False,
+            inbound=False,
+            epoch=0,
+            sync_direction="bidirectional",
         )
     ]
     fragments = [TypeAdapter(RdvPeer).dump_json(peer) for peer in peers]
     h = make_handler()
-    expected = RDV_RESPONSE_ADAPTER.dump_json(
+    expected = RDV_REPLY_ADAPTER.dump_json(
         RdvResponse(protocol_version="rdv/1", type="response", peers=peers, count=1, ttl=60)
     )
     assert h._response(peers=fragments, error=None, retry_after=None) == expected
@@ -1179,19 +1184,19 @@ def test_ack_bytes_match_the_pydantic_serializer(monkeypatch) -> None:
     """The hand-assembled ack must stay byte-identical to the pydantic dump.
 
     ``_ack`` concatenates server-controlled bytes around the socket-observed
-    endpoint; this pins that envelope against ``RDV_ACK_ADAPTER`` so the wire
-    format cannot drift.
+    endpoint; this pins that envelope against the shared ``RdvAck`` model so the
+    wire format cannot drift.
     """
-    from hsync_rendezvous.protocol.frames import (
+    from hsync_common.protocol.rendezvous import (
         PROTOCOL_VERSION_RDV,
-        RDV_ACK_ADAPTER,
+        RDV_REPLY_ADAPTER,
         ObservedEndpoint,
         RdvAck,
     )
 
     monkeypatch.setattr("hsync_rendezvous.core.handler._utc_now_z", lambda: "2026-10-09T10:00:00Z")
     h = make_handler()
-    expected = RDV_ACK_ADAPTER.dump_json(
+    expected = RDV_REPLY_ADAPTER.dump_json(
         RdvAck(
             protocol_version=PROTOCOL_VERSION_RDV,
             type="ack",
@@ -1508,7 +1513,7 @@ def test_prune_mass_expiry_is_not_defeated_by_max_remove() -> None:
 
 def test_relayed_peer_endpoints_are_capped() -> None:
     """A register may advertise 16 candidates; the relay carries the first four."""
-    from hsync_rendezvous.protocol.frames import MAX_RELAY_ENDPOINTS
+    from hsync_rendezvous.core.limits import MAX_RELAY_ENDPOINTS
 
     h = make_handler()
     endpoints = [
@@ -1525,7 +1530,7 @@ def test_relayed_peer_endpoints_are_capped() -> None:
 
 def test_a_response_stays_within_the_byte_budget() -> None:
     """Endpoint-heavy registrants cannot make one query emit an unbounded reply."""
-    from hsync_rendezvous.protocol.frames import MAX_RESPONSE_BYTES
+    from hsync_rendezvous.core.limits import MAX_RESPONSE_BYTES
 
     h = make_handler()
     host = ".".join(["a" * 63] * 3)  # 191-char dialable DNS name

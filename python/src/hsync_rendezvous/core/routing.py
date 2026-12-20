@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import TypeVar
 
-from hsync_rendezvous.protocol.frames import BucketProto, RdvRegister, SyncDirection
+from hsync_common.protocol.rendezvous import BucketProto, RdvRegister, SyncDirection
 
 _T = TypeVar("_T")
 

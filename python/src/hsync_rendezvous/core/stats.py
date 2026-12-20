@@ -31,8 +31,9 @@ import time
 from dataclasses import dataclass, field
 from typing import Literal, get_args
 
+from hsync_common.protocol.rendezvous import PROTOCOL_VERSION_RDV, RdvError
+
 from hsync_rendezvous import __version__
-from hsync_rendezvous.protocol.frames import PROTOCOL_VERSION_RDV, RdvError
 
 __all__ = [
     "DROP_REASONS",

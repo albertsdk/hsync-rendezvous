@@ -17,6 +17,21 @@ import time
 from collections.abc import Callable, Iterable, Mapping
 from typing import Literal
 
+from hsync_common.protocol.rendezvous import (
+    RDV_FRAME_ADAPTER,
+    BucketProto,
+    RdvError,
+    RdvFrame,
+    RdvLeave,
+    RdvQuery,
+    RdvQueryError,
+    RdvRefresh,
+    RdvRegister,
+    RdvRelayAttach,
+    RdvRelayConnect,
+    RdvRelayListen,
+    RdvRelayPing,
+)
 from hsync_common.ratelimit import TokenBucketLimiter
 from hsync_common.time_utils import to_iso_seconds
 from pydantic import SecretStr, ValidationError
@@ -42,26 +57,12 @@ from hsync_rendezvous.core.handler_policy import (
     AuthorizationPolicy,
     RequestRateLimits,
 )
+from hsync_rendezvous.core.limits import MAX_RESPONSE_BYTES
 from hsync_rendezvous.core.relay import RelayHandoff, RelayQuotas, RelayRegistry
 from hsync_rendezvous.core.resources import ResourceLimits
 from hsync_rendezvous.core.routing import DEFAULT_TTL, PeerRecord, RoutingTable
 from hsync_rendezvous.core.stats import DropReason, LimitName, NodeStats
 from hsync_rendezvous.core.wire import ack_bytes, peer_fragment, response_bytes
-from hsync_rendezvous.protocol.frames import (
-    MAX_RESPONSE_BYTES,
-    RDV_FRAME_ADAPTER,
-    BucketProto,
-    RdvError,
-    RdvFrame,
-    RdvLeave,
-    RdvQuery,
-    RdvRefresh,
-    RdvRegister,
-    RdvRelayAttach,
-    RdvRelayConnect,
-    RdvRelayListen,
-    RdvRelayPing,
-)
 from hsync_rendezvous.protocol.relay_wire import error_frame
 
 __all__ = [
@@ -853,7 +854,7 @@ class RendezvousHandler:
         self,
         *,
         peers: list[bytes],
-        error: RdvError | None,
+        error: RdvQueryError | None,
         retry_after: int | None,
     ) -> bytes:
         """Assemble the response envelope (byte layout lives in ``wire.py``).

@@ -23,7 +23,7 @@ they are code spans, not hyperlinks.
 | Artifact | Path |
 |---|---|
 | Wire-protocol specification (SSOT) | `protocol-spec/rdv-1.md` |
-| Shared protocol fixtures | `fixtures/rendezvous-*.json` |
+| Generated frame schema and conformance vectors (mirrored from `hsync-common`) | `protocol-spec/rdv-1.schema.json`, `fixtures/rendezvous-*.json` |
 | Python implementation | `python/src/hsync_rendezvous/` |
 | [`compile.sh`](../compile.sh) | Root build entry point (`native`/`rpi`/`deb`/`deb-all`/`rpm`/`rpm-all`, `-l/--language`); per-language binary builds stay in their own directory | v1 |
 | [`run.sh`](../run.sh) | Uniform "run after clone" entry point (checks the sibling `hsync-common`, creates the in-project venv, runs the node) — mirrors `hsync-server/run.sh` |
@@ -50,12 +50,13 @@ they are code spans, not hyperlinks.
    promise: its listener/session state lives in
    `python/src/hsync_rendezvous/core/relay.py`, RAM only, and only aggregate counters
    exist (`--no-relay` makes the node discovery-only; ADR-0047).
-3. **Rigid schema**: every `rdv/1` frame model uses pydantic
-   `extra="forbid"` — unknown/targeted fields make the frame invalid and it is
-   silently dropped. The field domains are enforced too: `bucket_token` must be
-   64 lowercase hex characters (`BucketToken`, `protocol/frames.py`), `connected`
-   is bounded to `0..2^53` (`CONNECTED_MAX`), `endpoints[].host` must be a
-   dialable host (`EndpointHost` → `hsync_common.endpoint.is_valid_endpoint_host`)
+3. **Rigid schema**: every `rdv/1` frame is a strict `hsync-common` model
+   (`hsync-common/hsync_common/protocol/rendezvous.py`: no coercion,
+   `extra="forbid"`, `null` only where nullable) — unknown/targeted fields make
+   the frame invalid and it is silently dropped. The field domains are enforced
+   too: `bucket_token` must be 64 lowercase hex characters (`BucketToken`),
+   `connected` is bounded to `0..2^53` (`CONNECTED_MAX`), `endpoints[].host` must
+   be a dialable host (`EndpointHost` → `hsync_common.endpoint.is_valid_endpoint_host`)
    and `cert_fp` must normalize to a full SHA-256 digest (`CertificateFingerprint`
    → `hsync_common.protocol.pairing.parse_fingerprint`), so a value that cannot
    exist in the key-derivation domain, a wire-bignumber, an undialable target or
@@ -85,13 +86,14 @@ they are code spans, not hyperlinks.
    connection runs at most `MAX_SESSIONS_PER_CONNECTION` sessions, so what a
    registrant controls can never size what the node allocates or emits.
 7. **Zero backward compatibility**: breaking the wire contract means bumping
-   the mandatory `protocol_version` (`rdv/1`) and updating spec, fixtures,
-   implementation and tests atomically.
-8. **SSOT note**: the CID shape and the bucket-name rule are **imported** from
-   `hsync-common` (`hsync_common.ids.CID_PATTERN`,
-   `hsync_common.path_validation.is_valid_bucket_name`), not re-declared locally;
-   the rdv/1 spec + fixtures stay the cross-language contract. The daemon also
-   reuses `hsync_common.ssl_utils` for its TLS identity (see
-   `decisions.md` #26 and hsync-common ADR-0033); ADR-0034/ADR-0037 define the
+   the mandatory `protocol_version` (`rdv/1`) and updating the `hsync-common`
+   models, the regenerated mirrors, the spec, the implementation and tests
+   atomically.
+8. **Contract ownership**: the frame models are **imported** from `hsync-common`
+   (`hsync_common.protocol.rendezvous`), never re-declared; `fixtures/` and
+   `protocol-spec/rdv-1.schema.json` are generated mirrors of them (never edited
+   here) and `protocol-spec/rdv-1.md` owns the semantics. The daemon also reuses
+   `hsync_common.ssl_utils` for its TLS identity (see `decisions.md` #26 and
+   hsync-common ADR-0033); ADR-0034/ADR-0037 define the
    persistent identity (`--identity`, `--ephemeral`, `identity show`/`rotate`)
    and the `sha256:<hex>` trust fingerprint.

@@ -19,6 +19,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 
 from hsync_common.protocol.rdv_tokens import (
+    BUCKET_TOKEN_LEN,
     constant_time_equals,
     derive_bucket_token,
     is_valid_bucket_token,
@@ -26,7 +27,6 @@ from hsync_common.protocol.rdv_tokens import (
 from hsync_common.ratelimit import TokenBucketLimiter
 
 from hsync_rendezvous.core.source import source_key
-from hsync_rendezvous.protocol.frames import BUCKET_TOKEN_LEN
 
 __all__ = [
     "BAD_TOKEN_IP_LIMIT",

@@ -11,11 +11,12 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 
+from hsync_common.protocol.rendezvous import BucketProto
+
 from hsync_rendezvous.core.diagnostics import debug_enabled, debug_event, error_event
 from hsync_rendezvous.core.handler import RendezvousHandler
 from hsync_rendezvous.core.limits import FRAME_READ_TIMEOUT, MAX_FRAME_BYTES, SESSION_TIMEOUT
 from hsync_rendezvous.core.relay import PrefixedReader, RelayHandoff
-from hsync_rendezvous.protocol.frames import BucketProto
 from hsync_rendezvous.protocol.framing import FrameTooLarge, read_ndjson
 from hsync_rendezvous.protocol.streams import AdmissionHandle, ByteReader, ByteWriter
 

@@ -1,8 +1,10 @@
 # HSYNC Rendezvous — wire protocol `rdv/1`
 
-> Single source of truth for the rendezvous wire protocol, shared by **all** language
+> The behaviour of the rendezvous wire protocol, shared by **all** language
 > implementations (`python/`, future `c/`). Do not fork this spec into
-> any implementation directory.
+> any implementation directory. Frame **shapes** are defined by the
+> `hsync-common` models and the generated artifacts below (§Frame contract); this
+> document specifies what the node does with them.
 
 ## Transport
 
@@ -128,6 +130,36 @@ needs no inbound observation on a stream it initiated.
 - No wire change: `protocol_version` stays `rdv/1` — trust is a transport-layer
   concern layered on the unchanged frame contract.
 
+## Frame contract
+
+Every frame is defined once, as a strict model in `hsync-common`
+(`hsync_common/protocol/rendezvous.py`), used by both the client and the Python
+node. Two artifacts are generated from those models and mirrored into this
+repository; they are what any other implementation conforms to:
+
+| Artifact | Path |
+|---|---|
+| JSON Schema of every request and reply | [`rdv-1.schema.json`](rdv-1.schema.json) |
+| Golden frames, one valid frame per type | [`../fixtures/rendezvous-*.json`](../fixtures/) |
+| Invalid-frame vectors (each a valid frame with one mutation, tagged `request`/`reply`) | [`../fixtures/rendezvous-invalid-frames.json`](../fixtures/rendezvous-invalid-frames.json) |
+
+Both are regenerated in `hsync-common` (`scripts/sync_protocol_mirrors.py`) and
+never edited here. A node conforms when it answers every valid request vector
+and silently drops every invalid one (the black-box suite replays them).
+
+Typing rules (the schema encodes them; the vectors exercise them):
+
+- **No coercion**: JSON types are never converted — `1` is not `true`, `"5"` is
+  not `5`, `true` is not `1`.
+- **No undeclared field**: an unknown field makes the frame invalid.
+- **`null` means absent, and only where a field is nullable**: `group`,
+  `bucket_token`, `connected` (requests), `adv_mac`, `error` and `retry_after`.
+  Clients omit an absent value; the node writes it as `null`. Fields with a
+  default (`capacity`, `endpoints`, the election advertisement, `limit`) are
+  never nullable.
+- A frame validates whole or is rejected whole; `count` must equal the number of
+  `peers`.
+
 ## Frames (client → server on one stream)
 
 | Frame | Payload |
@@ -146,7 +178,7 @@ needs no inbound observation on a stream it initiated.
 | Frame | Payload |
 |---|---|
 | `ack` | `{protocol_version:"rdv/1", type:"ack", observed_endpoint:{proto:"udp"\|"tcp", ip, port}, ttl, server_time, retry_after?}` (STUN-echo; `proto` is the transport the frame arrived on) |
-| `response` | `{protocol_version:"rdv/1", type:"response", peers:[{cid, endpoints:[{proto:"tcp"\|"udp", host, port}], cert_fp, bucket, group?, version, capacity, connected, reachable, server_ready, prefer_master, never_master, inbound, epoch, sync_direction, adv_mac}], count, ttl}` or `{peers: [], count: 0, error:"token_required"\|"rate_limited"\|"overloaded", retry_after?}` |
+| `response` | `{protocol_version:"rdv/1", type:"response", peers:[{cid, endpoints:[{proto:"tcp"\|"udp", host, port}], cert_fp, bucket, group?, version, capacity, connected, reachable, server_ready, prefer_master, never_master, inbound, epoch, sync_direction, adv_mac?}], count, ttl, error?, retry_after?}`; a refusal is `{…, peers:[], count:0, ttl, error:"token_required"\|"rate_limited"\|"overloaded", retry_after?}` |
 | `relay_listening` | `{protocol_version:"rdv/1", type:"relay_listening", ttl}` (§Data relay) |
 | `relay_incoming` | `{protocol_version:"rdv/1", type:"relay_incoming", relay_id, cid, expires_in}` (§Data relay) |
 | `relay_ok` | `{protocol_version:"rdv/1", type:"relay_ok", relay_id}` (§Data relay) |
@@ -217,22 +249,23 @@ listener's control "stream" and each attach are separate connections).
 
 ## Rules
 
-- **No targeted requests**: schema rejects unknown fields (`extra="forbid"`); there is no field for a file path/hash. Agnostic by construction.
+- **No targeted requests**: the schema rejects unknown fields; there is no field for a file path/hash. Agnostic by construction.
 - `type` is mandatory: the frame kind is declared, never guessed from the payload.
 - **CID**: `^[A-Za-z0-9]{21}$` full-match.
+- **Group**: 1–128 characters (absent = no group).
 - **Bucket name**: the canonical HSYNC bucket name shared by client, server and
   desktop (`hsync-common` SSOT, `hsync_common.path_validation.is_valid_bucket_name`):
   1–63 characters, alphanumeric with `-` and `_` allowed only in the middle
   (never leading or trailing). It is the same sync bucket the data plane uses,
   so a value outside that rule makes the frame invalid and it is silently
-  dropped — the daemon and the client mirror enforce one identical domain.
+  dropped.
 - **Anonymous `query`**: on an open node anyone with bucket (+group) can list peers; privacy via optional `bucket_token`. On a private node every query must carry a valid token (see §Auth).
 - **No-log**: no timestamps/IPs written to disk anywhere in this path.
 - Malformed, unknown-`type` or oversized frames are silently dropped (no oracle, no log). An IP that exhausts its malformed-frame budget is dropped before the parser runs, so a parse flood costs no event-loop CPU.
 - `refresh` never creates a record: an unknown CID is dropped so the client falls back to `register`.
 - **`capacity` (advisory service-capacity hint)**: integer `0..32`, default `0`, carried on `register` and echoed in every `query` peer. It is the number of concurrent peer-download reads the peer declares it can serve right now (`0` = not a seeder). The rendezvous copies it onto the record and relays it, but it is **not authenticated** and **not authoritative**: the authoritative value is `serve_slots` on the authenticated data-plane handshake (ADR 0030). The requester may use it only to pre-size concurrency and to skip `capacity=0` peers — never to exclude a live seeder. The rendezvous must **not** order the sample by `capacity` (the sample stays random, so a self-declared value cannot buy priority). `refresh` does not carry `capacity` and never mutates it; a changed value requires a new `register`.
 - **`reachable`**: derived from `bool(endpoints)` at `register` time — `true` iff the peer advertised at least one listen endpoint (it can act as a data-plane master). A register that carries no endpoint (e.g. the first STUN register, before the public TCP endpoint is known) is advertised with `reachable=false` and an **empty** `endpoints` list: the node only knows that peer's source port, which is not a listen port a third party could dial, so there is no candidate to relay. A requester must not treat it as a master. `refresh` never changes `reachable`.
-- **`endpoints` (candidate list)**: the `query` response relays the peer's first **four** declared `endpoints[]`, in order (advisory, unauthenticated). When the peer advertised none, the list is empty (with `reachable=false`). Each `host` must be a **dialable host** — an IPv4/IPv6 literal or a DNS name, with no control characters, path separators, empty or over-long labels, and, when it is an IP literal, routable (unspecified, loopback, link-local, multicast and reserved ranges are rejected; private LAN ranges are valid) — and a value outside that grammar makes the frame invalid (the same predicate in the daemon and the client mirror). The requester must try the candidates (preferring a host/LAN candidate reachable from its own network) and fall back to the next on failure, so peers behind the same NAT — where the public endpoint is unreachable (no NAT hairpinning) — still connect over the local path. The advertised order is the peer's preference for external reachability; the requester's own-network priority is a client-side policy.
+- **`endpoints` (candidate list)**: the `query` response relays the peer's first **four** declared `endpoints[]`, in order (advisory, unauthenticated). When the peer advertised none, the list is empty (with `reachable=false`). Each `host` must be a **dialable host** — an IPv4/IPv6 literal or a DNS name, with no control characters, path separators, empty or over-long labels, and, when it is an IP literal, routable (unspecified, loopback, link-local, multicast and reserved ranges are rejected; private LAN ranges are valid) — and a value outside that grammar makes the frame invalid. The requester must try the candidates (preferring a host/LAN candidate reachable from its own network) and fall back to the next on failure, so peers behind the same NAT — where the public endpoint is unreachable (no NAT hairpinning) — still connect over the local path. The advertised order is the peer's preference for external reachability; the requester's own-network priority is a client-side policy.
 - **`connected` (advisory connected count)**: a non-negative integer `0..2^53` (inside the exactly-representable integer range of a JSON number) carried on `register` and `refresh` and echoed verbatim on every `query` peer (so peers can display group presence without a data-plane round-trip); `refresh` may update it (the only advisory value `refresh` is allowed to change). The node never interprets it.
 - **Election advertisement (`server_ready`, `prefer_master`, `never_master`, `inbound`, `epoch`, `sync_direction`)**: the same values the client's mDNS TXT record carries (SSOT: `hsync-common` `protocol.p2p` / `protocol.pairing`), relayed verbatim from `register` onto the record and echoed on **every** `query` peer. Defaults when a peer advertises none: `false`, `false`, `false`, `false`, `0` and `bidirectional`. They let a rendezvous-discovered peer take part in the client's master election exactly like an mDNS-discovered one: `server_ready` marks the serving incumbent (which outranks a newcomer, even a `prefer_master` one), `prefer_master`/`never_master` are the operator election inputs (`never_master` nodes are not electable), `inbound` marks a node with a confirmed externally dialable endpoint (it serves without the relay and outranks a relay-only node), `epoch` is the **leadership term** — a decimal integer `0..2^53`, bumped by one
   when the peer starts serving, exactly like a Raft term: between two serving

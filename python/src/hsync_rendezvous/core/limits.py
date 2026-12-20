@@ -4,15 +4,23 @@ The directional bounds (frame, stream window, per-connection sessions, per-IP
 admission) are the node's own anti-amplification and memory policy; keeping them
 in one module lets the two transports and the shared session loop agree on the
 same numbers without importing each other. ``hsync_common.protocol.rendezvous``
-owns the wire SSOT (ALPN, idle timeout); this module owns the node's local
-bounds.
+owns the wire contract (frame models, ALPN, idle timeout); this module owns the
+node's local bounds.
 """
 
 from __future__ import annotations
 
 # Ingress bound for one rdv/1 frame (a register carries at most 16 endpoints).
-# What the node *emits* is bounded separately by protocol.MAX_RESPONSE_BYTES.
+# What the node *emits* is bounded separately by MAX_RESPONSE_BYTES.
 MAX_FRAME_BYTES = 8192
+
+# Egress bounds of one ``response``: at most MAX_RELAY_ENDPOINTS endpoints per
+# relayed peer, and the peer fragments within MAX_RESPONSE_BYTES. They bound what
+# an unauthenticated registrant can make the node emit: a 16-endpoint, 50-peer
+# maximum would turn an 81-byte query into a ~260 KiB reply, i.e. a
+# self-amplifying reflection surface (and a frame far above the ingress bound).
+MAX_RELAY_ENDPOINTS = 4
+MAX_RESPONSE_BYTES = 32 * 1024
 
 # QUIC flow-control bounds: a request frame is at most MAX_FRAME_BYTES and the
 # client only pipelines a few per stream, so the per-stream receive window bounds

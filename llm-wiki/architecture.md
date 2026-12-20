@@ -20,7 +20,7 @@ UDP :443 + TCP :443
        ├─ transport/stun.py     STUN endpoint discovery on the QUIC listener
        ├─ core/guard.py         ConnectionGuard: per-IP/global admission
        ├─ core/identity.py      self-signed ECDSA P-256 identity
-       └─ core/limits.py        frame/stream/session/admission tuning constants
+       └─ core/limits.py        frame/stream/session/admission/reply-size constants
   └─ core/handler.py   RendezvousHandler: transport-agnostic request state machine
        ├─ core/handler_policy.py AuthorizationPolicy (token gating) +
        │                         RequestRateLimits (per-IP/per-pair budgets)
@@ -31,7 +31,7 @@ UDP :443 + TCP :443
   └─ core/relay.py     RelayRegistry: listener/session pairing and byte pump
        ├─ core/relay_state.py quotas/handoff/listener/pending/prefix reader
        └─ protocol/relay_wire.py relay control-frame serialization
-  └─ protocol/frames.py  pydantic models for every rdv/1 frame (extra="forbid")
+  (frame models: hsync_common.protocol.rendezvous — strict pydantic, shared with the client)
   └─ protocol/streams.py structural byte-stream/datagram protocols
   └─ protocol/framing.py bounded NDJSON framing
   └─ runtime modules: binding.py, lifecycle.py, metrics.py, systemd.py, upnp.py
@@ -43,13 +43,13 @@ UDP :443 + TCP :443
 
 | Module | Responsibility | Key symbols |
 |---|---|---|
-| `python/src/hsync_rendezvous/protocol/frames.py` | `rdv/1` frames; CID `^[A-Za-z0-9]{21}$`; 64-hex bucket token; client→server discriminated union; server→client `bytes` serializers (the `response` envelope itself is hand-assembled in `core/wire.py` and pinned by the test-side mirror `tests/rdv_response.py`) | `RdvRegister`, `RdvRefresh`, `RdvLeave`, `RdvQuery`, `RdvAck`, `RdvPeer`, `Endpoint`, `ObservedEndpoint`, `RdvFrame`, `RDV_FRAME_ADAPTER`, `RDV_ACK_ADAPTER`, `RDV_PEER_ADAPTER`; field grammars (`EndpointHost` → `is_valid_endpoint_host`, `CertificateFingerprint` → `parse_fingerprint`) and the relay bounds `MAX_RELAY_ENDPOINTS` / `MAX_RESPONSE_BYTES` |
+| `hsync-common/hsync_common/protocol/rendezvous.py` (imported) | The `rdv/1` frame models shared with the client (strict typing, `extra="forbid"`, `null` only where nullable); requests are parsed in one pass by `RDV_FRAME_ADAPTER`, relay replies serialized through `RDV_REPLY_ADAPTER`. The node never re-declares them | `RdvFrame`, `RDV_FRAME_ADAPTER`, `RDV_REPLY_ADAPTER`, `RdvRegister`, `RdvQuery`, `RdvPeer`, `RdvResponse`, `RdvAck`, `RdvError`, `BucketProto`, `SyncDirection` |
 | `python/src/hsync_rendezvous/protocol/streams.py` | Structural types for the transport-agnostic byte streams and datagrams: `ByteReader`/`ByteWriter` for async streams, `AdmissionHandle` for the relay attach exemption, `DatagramSender`/`Address` for STUN. Concrete asyncio/aioquic adapters satisfy them; the core never imports those classes for typing | `ByteReader`, `ByteWriter`, `AdmissionHandle`, `DatagramSender`, `Address` |
 | `python/src/hsync_rendezvous/protocol/framing.py` | Bounded NDJSON framing shared by every stream protocol: one newline-terminated, size-bounded reader with a per-stream `pending` buffer (pipelined frames are each returned in turn), an optional idle timeout and an optional per-frame deadline from the first buffered byte (`frame_timeout`, so a trickle cannot restart the idle timer forever); oversized frames raise `FrameTooLarge` | `read_ndjson`, `FrameTooLarge` |
 | `python/src/hsync_rendezvous/core/routing.py` | RAM-only table, TTL/prune/sample, source-IP ownership on mutation, bounded by `max_records` / `max_records_per_bucket` / `max_records_per_group` ceilings; `get` is active-only (expiry is the ownership authority); secondary indexes (`_by_group`/`_by_cid`/`_pos`; `_by_group` stores the key tuple for a singleton group and a list only on a second peer; `_by_cid` stores the key tuple for a single-group peer and a set only for a multi-group one) + a cached serialized `PeerRecord.wire` fragment (`bytes`); endpoints held as `(proto, host, port)` tuples, never pydantic models | `PeerRecord`, `EndpointTuple`, `RoutingTable` (`upsert` → `bool`, `remove`, `get`, `prune`, `sample`, `count`, `source_ips`) |
 | `python/src/hsync_rendezvous/core/handler.py` | Request pipeline: malformed-frame pre-parse gate → validate (single pass) → per-IP admission → per-IP/per-(IP,bucket) limits → authorize (constant-time; declared protected buckets, or every bucket when `private=True`) → ownership check → mutate → reply (byte layout in `core/wire.py`); relays at most `MAX_RELAY_ENDPOINTS` endpoints per peer within `MAX_RESPONSE_BYTES` | `RendezvousHandler.handle`, `RendezvousConfigError`, `_may_replace`, `_may_listen`, `_authorize` |
 | `python/src/hsync_rendezvous/core/handler_policy.py` | The two pre-mutation policies kept out of the routing state machine: `AuthorizationPolicy` owns the protected/private bucket decision, the expected tokens of every bound node identity (`bind_identity`, called by `server.py::start_servers` / `start_tcp_servers` with the listener's certificate fingerprint) and the uniform constant-time token compare; `RequestRateLimits` owns every per-IP/per-(IP,bucket) budget, the malformed-frame pre-parse gate and the failed-token budget. The budget constants and their sizing rules live here so metric labels cannot drift | `AuthorizationPolicy`, `RequestRateLimits`, `OP_IP_*`, `QUERY_*`, `REGISTER_PAIR_*`, `RELAY_*`, `PARSE_IP_*`, `BAD_TOKEN_IP_LIMIT`, `WINDOW_SECONDS` |
-| `python/src/hsync_rendezvous/core/wire.py` | Pure serialization of the server-controlled reply envelopes (`response` aggregate, STUN-echo `ack`) and the cached peer fragment; byte-for-byte pinned by the test-side pydantic mirror | `response_bytes`, `ack_bytes`, `peer_fragment` |
+| `python/src/hsync_rendezvous/core/wire.py` | Pure serialization of the server-controlled reply envelopes (`response` aggregate, STUN-echo `ack`) and the cached peer fragment (at most `MAX_RELAY_ENDPOINTS` endpoints); byte-for-byte pinned against the shared `RdvResponse`/`RdvAck` model dumps | `response_bytes`, `ack_bytes`, `peer_fragment` |
 | `python/src/hsync_rendezvous/core/resources.py` | Host-resource **budgeting**: available/total RAM and CPU count come from the shared `hsync-common/hsync_common/runtime.py` (cgroup v1/v2 incl. the process's nested cgroup, `MemAvailable`), and this module derives the `ResourceLimits` ceilings for the routing table, limiter maps and connection guard; conservative fallback when `/proc` is hidden | `ResourceLimits` (`detect`, `max_peer_records`, `max_records_per_bucket`, `max_records_per_group`), `available_memory_bytes`, `total_memory_bytes`, `cpu_count` |
 | `python/src/hsync_rendezvous/server.py` | Transport **assembly and public surface**: binds the process-wide handler, TLS identity and guard to one or more listeners on both transports (`start_servers`, `start_tcp_servers`, `--ports`; multi-port, decision 57), shared best-effort per-port binder, and re-exports the transport API (identity/guard/TLS/quic/tcp) used by `cli.py` and the white-box tests | `start_server`, `start_servers`, `start_tcp_servers`, `start_tcp_server`, `_bind_each_port`, plus re-exported `NodeIdentity`, `make_identity`, `load_or_create_identity`, `load_identity`, `rotate_identity`, `rotation_hint`, `IdentityError`, `build_tls_context`, `RendezvousQuicProtocol`, `RendezvousTcpProtocol`, `ConnectionGuard`, `build_quic_configuration` |
 | `python/src/hsync_rendezvous/core/identity.py` | Self-signed ECDSA P-256 TLS identity (ADR-0034/ADR-0037): persistent by default (combined cert+key PEM, `0600`/`0700`, on-load key/cert consistency check, decision 54), in-memory via `make_identity` (`--ephemeral`); rotation preserves the existing DNS/IP SANs (decision 62) | `NodeIdentity`, `make_identity`, `load_or_create_identity`, `load_identity`, `rotate_identity`, `rotation_hint`, `IdentityError`, `_san_names`, `_atomic_write_identity`; generation is `hsync-common/hsync_common/ssl_utils.py::generate_service_keypair`, the load-time key/cert check `hsync-common/hsync_common/ssl_utils.py::public_keys_match` |
@@ -60,7 +60,7 @@ UDP :443 + TCP :443
 | `python/src/hsync_rendezvous/transport/quic.py` | QUIC adapter: RETRY, bounded receive windows (≤32 KiB/stream, ≤1 MiB/connection), per-connection peer tracking, session/relay stream caps, one `rdv/1` session per bidi stream; the listener (`RendezvousQuicServer`) also runs the STUN demux ahead of aioquic's connection-id routing | `build_quic_configuration`, `RendezvousQuicProtocol`, `RendezvousQuicServer`, `protocol_factory`, `serve_quic_port` |
 | `python/src/hsync_rendezvous/transport/stun.py` | STUN (RFC 5389) responder for the QUIC/UDP socket: strict binding-request recognition, fixed-size `XOR-MAPPED-ADDRESS` answer (IPv4/IPv6, IPv4-mapped sources), per-source token bucket (`limits.STUN_*`) and no request state; non-STUN datagrams are handed to aioquic untouched. Disabled by `--no-stun` (`HSYNC_RENDEZVOUS_STUN`) | `is_binding_request`, `build_binding_response`, `StunResponder.handle`, `STUN_HEADER_BYTES` |
 | `python/src/hsync_rendezvous/transport/tcp.py` | TLS/TCP adapter: admission **before** the handshake and before any byte is read (`loop.start_tls`), ALPN enforcement, idle reaping, one connection = one session | `RendezvousTcpProtocol`, `TcpListener`, `tcp_protocol_factory`, `bind_tcp_socket`, `serve_tcp_port` |
-| `python/src/hsync_rendezvous/core/limits.py` | Local transport bounds (frame, stream/connection windows, per-connection sessions/relay streams, per-IP admission, TLS handshake, listen backlog) shared by both transports | `MAX_FRAME_BYTES`, `MAX_STREAM_DATA_BYTES`, `MAX_DATA_BYTES`, `MAX_SESSIONS_PER_CONNECTION`, `MAX_RELAY_STREAMS_PER_CONNECTION`, `HANDSHAKE_*`, `CONNECTION_ACTIVE_MAX_PER_IP`, `TCP_HANDSHAKE_TIMEOUT`, `TCP_LISTEN_BACKLOG` |
+| `python/src/hsync_rendezvous/core/limits.py` | Local transport bounds (frame, stream/connection windows, per-connection sessions/relay streams, per-IP admission, TLS handshake, listen backlog) shared by both transports, plus the reply bounds (relayed endpoints per peer, `response` byte budget) | `MAX_FRAME_BYTES`, `MAX_RELAY_ENDPOINTS`, `MAX_RESPONSE_BYTES`, `MAX_STREAM_DATA_BYTES`, `MAX_DATA_BYTES`, `MAX_SESSIONS_PER_CONNECTION`, `MAX_RELAY_STREAMS_PER_CONNECTION`, `HANDSHAKE_*`, `CONNECTION_ACTIVE_MAX_PER_IP`, `TCP_HANDSHAKE_TIMEOUT`, `TCP_LISTEN_BACKLOG` |
 | `python/src/hsync_rendezvous/upnp.py` | The async `UpnpManager` over the SSRF-hardened `hsync_common.upnp` SSOT (shared with `hsync-client`; tests and the SSDP fuzz target use that module directly); stateless when no IGD. Opt-in (`--upnp`), one manager per bound port so every `--ports` door is also mapped; the mapping carries a finite lease (2x the refresh window) and is removed on graceful shutdown | `UpnpManager.run`, `UpnpManager.close` |
 | `python/src/hsync_rendezvous/core/diagnostics.py` | Two stderr channels: **always-on `warn`/`error`** node health (peer-free by construction, field allow-list, error dedup with `suppressed=<n>`) and the opt-in **full operation log** (decisions #25, #35, #36); never on disk (no-log invariant); line format `<ISO-8601 UTC Z> - hsync-rendezvous[<pid>] <level>: …` | `configure_debug`, `debug_enabled` (cheap predicate hot paths use to skip building `debug_event` fields when the opt-in sink is off), `debug_log`, `debug_event`, `warn_event`, `error_event`, `_emit`, `_sanitize`, `_PUBLIC_FIELDS` |
 | `python/src/hsync_rendezvous/main.py` | Process entry point for the console script, `python -m hsync_rendezvous` and the PyInstaller builds (`__main__.py` delegates here): answers a **leading** `--version` from the static `__version__` before importing the CLI stack (~15 ms instead of ~260 ms; packaging/health probes), and otherwise dispatches to the Typer app. Typer keeps owning every other invocation | `main` |
@@ -159,7 +159,7 @@ UDP :443 + TCP :443
   no validation CPU — without adding any oracle (the drop stays silent) and
   without draining a NAT neighbour's valid-frame admission.
 - **Frame-domain tightness**: `bucket_token` must be 64 lowercase hex chars
-  (`BucketToken` annotation, `protocol/frames.py`) and `connected` is bounded to
+  (`BucketToken` field type, `hsync_common.protocol.rendezvous`) and `connected` is bounded to
   `0..2^53` (`CONNECTED_MAX`), so a token that cannot be a derivable HMAC output
   or an absurd counter is an invalid frame, not a per-IP accounting event.
 - **Protected buckets**: the group key never enters any record or leaves the
@@ -283,7 +283,7 @@ Five consumer-facing ways to run a node, kept identical in shape to
 |---|---|
 | `python/tests/test_handler.py` | Routing, TTL (frozen clock), protected buckets, private policy (every bucket gated, unkeyed bucket, gated `leave`), rate limits, STUN-echo, frame rejection |
 | `python/tests/test_handler_policy.py` | Characterization of the extracted policies: open/protected/private token decisions, node-bound tokens per bound identity, disabled-limit admission, malformed-frame gate, failed-token budget |
-| `python/tests/test_scaffold.py` | Fixtures / spec contract + frame schema positives/negatives (rigid schema) |
+| `python/tests/test_scaffold.py` | Routing table (upsert/prune/sample, indexes, caps), bucket tokens, the token-bucket limiter (the frame models are tested in `hsync-common`) |
 | `python/tests/test_fuzz_harness.py` | Bounded deterministic fuzz burst (decoder/SSDP/token invariant targets; long runs via `python/fuzz/fuzz_boot.py --seconds N`, decision #47) + coverage-guided burst (decision #48) |
 | `python/tests/test_server.py` | QUIC loopback: register/query/protected refusal, private-node refusal, garbage frames, pipelined frames on one stream, per-IP connection guard (cap + release), session-failure diagnostics (peer-free always-on line + opt-in debug detail) |
 | `python/tests/test_server_tcp.py` | TLS/TCP loopback: admission before the handshake (no plaintext read), ALPN refusal, pipelined frames on one connection, relay over TCP, oversized-frame close, idle reaping, per-IP guard release |
@@ -293,7 +293,7 @@ Five consumer-facing ways to run a node, kept identical in shape to
 | `python/tests/test_nolog.py` | Zero-write invariant under read-only fs |
 | `python/tests/test_upnp.py` | SSDP/SOAP shapes, error downgrade, stateless no-IGD, LOCATION/source/redirect hardening |
 | `python/tests/test_cli.py` | CLI version/fail-fast/keys contract (fd size + time bounds, fd 1/2 refused; file source, symlink/permission/cap checks) |
-| `tests/` (repo root) | **Black-box** suite (language-neutral): spawns the real binary (`HSYNC_RENDEZVOUS_BIN`), speaks only `rdv/1` over QUIC and TLS/TCP, gated by `HSYNC_BB_RENDEZVOUS=1` |
+| `tests/` (repo root) | **Black-box** suite (language-neutral): spawns the real binary (`HSYNC_RENDEZVOUS_BIN`), speaks only `rdv/1` over QUIC and TLS/TCP, gated by `HSYNC_BB_RENDEZVOUS=1`; `tests/test_bb_rendezvous_conformance.py` replays the generated `fixtures/` vectors (valid requests answered, every invalid request dropped silently) |
 
 ### Black-box (language-neutral) tests
 
@@ -319,8 +319,8 @@ Python-internal.
 
 The monorepo `p2p`/rendezvous migration is **complete**:
 
-- **Done**: `hsync-common` mirror (`protocol/rendezvous.py`, fixtures, drift test,
-  capabilities v3); the advisory `capacity` hint (`0..32`) and the derived
+- **Done**: the shared `hsync-common` frame models (`protocol/rendezvous.py`) with
+  the generated schema and conformance vectors mirrored here, capabilities v3; the advisory `capacity` hint (`0..32`) and the derived
   `reachable` flag relayed `register` → record → `query` (decisions 23–24); the
   **election advertisement** (`server_ready`/`prefer_master`/`never_master`/`inbound`/
   `epoch`/`sync_direction`) relayed the same way so a rendezvous-discovered

@@ -37,6 +37,13 @@ import asyncio
 import secrets
 import time
 
+from hsync_common.protocol.rendezvous import (
+    RdvError,
+    RdvRelayAttach,
+    RdvRelayConnect,
+    RdvRelayListen,
+)
+
 from hsync_rendezvous.core.diagnostics import debug_event, debug_log
 from hsync_rendezvous.core.limits import FRAME_READ_TIMEOUT
 from hsync_rendezvous.core.relay_shaper import RelayShaper
@@ -57,12 +64,6 @@ from hsync_rendezvous.core.relay_state import (
 )
 from hsync_rendezvous.core.source import source_key
 from hsync_rendezvous.core.stats import NodeStats
-from hsync_rendezvous.protocol.frames import (
-    RdvError,
-    RdvRelayAttach,
-    RdvRelayConnect,
-    RdvRelayListen,
-)
 from hsync_rendezvous.protocol.framing import FrameTooLarge, read_ndjson
 from hsync_rendezvous.protocol.relay_wire import close_writer as _close
 from hsync_rendezvous.protocol.relay_wire import incoming_frame as _incoming
