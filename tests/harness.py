@@ -32,6 +32,7 @@ from typing import NamedTuple, Protocol
 
 from aioquic.asyncio import connect
 from aioquic.quic.configuration import QuicConfiguration
+from cryptography.hazmat.primitives import serialization
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 RDV_ALPN = "hsync-rdv/1"
@@ -156,9 +157,26 @@ def client_config() -> QuicConfiguration:
     return QuicConfiguration(is_client=True, alpn_protocols=[RDV_ALPN], verify_mode=ssl.CERT_NONE)
 
 
-def derive_bucket_token(key: bytes, bucket: str) -> str:
-    """Spec §Auth: ``HMAC-SHA256(key, "rdv/1" || bucket)[:32]`` hex (64 chars)."""
-    return hmac.new(key, b"rdv/1" + bucket.encode("utf-8"), hashlib.sha256).digest()[:32].hex()
+def derive_bucket_token(key: bytes, bucket: str, node_fp: str) -> str:
+    """Spec §Auth: ``HMAC-SHA256(key, "rdv/1-token" || node_fp || bucket)`` hex.
+
+    ``node_fp`` is the 64-hex SHA-256 digest of the node's certificate.
+    """
+    message = b"rdv/1-token" + bytes.fromhex(node_fp) + bucket.encode("utf-8")
+    return hmac.new(key, message, hashlib.sha256).hexdigest()
+
+
+async def fetch_node_fingerprint(port: int, host: str = "127.0.0.1") -> str:
+    """SHA-256 of the certificate the node presents on its QUIC listener (hex)."""
+    async with connect(host, port, configuration=client_config()) as protocol:
+        certificate = protocol._quic.tls._peer_certificate  # aioquic: no public accessor
+        der = certificate.public_bytes(serialization.Encoding.DER)
+    return hashlib.sha256(der).hexdigest()
+
+
+async def node_bucket_token(port: int, key: bytes, bucket: str) -> str:
+    """The bucket token bound to the node listening on ``port``."""
+    return derive_bucket_token(key, bucket, await fetch_node_fingerprint(port))
 
 
 def scrape_metrics(

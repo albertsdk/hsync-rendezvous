@@ -38,8 +38,8 @@ python/
 │   ├── fuzz_boot.py      # deterministic stdlib fuzz targets (decoder/SSDP/tokens)
 │   └── fuzz_guided.py    # coverage-guided corpus driver
 └── tests/
-    ├── conftest.py / rdv_response.py        # fixtures / response parity oracle
-    ├── test_scaffold.py                     # fixtures / spec + schema positives/negatives
+    ├── conftest.py                          # shared fixtures
+    ├── test_scaffold.py                     # routing table, bucket tokens, limiter
     ├── test_handler.py                      # routing, TTL, token auth, rate limits, STUN-echo
     ├── test_server.py                       # QUIC loopback + connection guard
     ├── test_relay.py                        # relay pairing, quotas, shutdown

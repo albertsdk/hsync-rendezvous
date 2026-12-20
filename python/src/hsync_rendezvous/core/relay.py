@@ -37,9 +37,16 @@ import asyncio
 import secrets
 import time
 
-from hsync_common.ratelimit import TokenBucket
+from hsync_common.protocol.rendezvous import (
+    RdvError,
+    RdvRelayAttach,
+    RdvRelayConnect,
+    RdvRelayListen,
+)
 
 from hsync_rendezvous.core.diagnostics import debug_event, debug_log
+from hsync_rendezvous.core.limits import FRAME_READ_TIMEOUT
+from hsync_rendezvous.core.relay_shaper import RelayShaper
 from hsync_rendezvous.core.relay_state import (
     Listener as _Listener,
 )
@@ -55,13 +62,8 @@ from hsync_rendezvous.core.relay_state import (
 from hsync_rendezvous.core.relay_state import (
     RelayQuotas as RelayQuotas,
 )
+from hsync_rendezvous.core.source import source_key
 from hsync_rendezvous.core.stats import NodeStats
-from hsync_rendezvous.protocol.frames import (
-    RdvError,
-    RdvRelayAttach,
-    RdvRelayConnect,
-    RdvRelayListen,
-)
 from hsync_rendezvous.protocol.framing import FrameTooLarge, read_ndjson
 from hsync_rendezvous.protocol.relay_wire import close_writer as _close
 from hsync_rendezvous.protocol.relay_wire import incoming_frame as _incoming
@@ -132,21 +134,16 @@ class RelayRegistry:
         self._idle_timeout = idle_timeout
         self._attach_timeout = attach_timeout
         self._ttl = ttl
-        self._listeners: dict[tuple[str, str], _Listener] = {}
+        # Keyed like the routing record a listener belongs to, so the ownership
+        # check in the handler and the registry slot can never disagree.
+        self._listeners: dict[tuple[str, str, str | None], _Listener] = {}
         self._pending: dict[str, _Pending] = {}
         self._sessions = 0
         self._per_ip: dict[str, int] = {}
         self._per_bucket: dict[str, int] = {}
-        # Process-wide byte-rate shaper (shared token bucket): one second of
-        # bytes of burst, refilled at the configured rate.
-        self._bandwidth = (
-            TokenBucket(
-                capacity=float(quotas.bytes_per_second),
-                refill=float(quotas.bytes_per_second),
-                window=1.0,
-            )
-            if quotas.bytes_per_second
-            else None
+        # Aggregate byte-rate cap with a per-source fair share (relay_shaper).
+        self._shaper = (
+            RelayShaper(float(quotas.bytes_per_second)) if quotas.bytes_per_second else None
         )
 
     # -- introspection ---------------------------------------------------------
@@ -156,9 +153,9 @@ class RelayRegistry:
         """Number of reserved relay sessions (pending or actively relaying)."""
         return self._sessions
 
-    def has_listener(self, cid: str, bucket: str) -> bool:
-        """Whether ``cid`` is currently listening for a relay on ``bucket``."""
-        return (cid, bucket) in self._listeners
+    def has_listener(self, cid: str, bucket: str, group: str | None = None) -> bool:
+        """Whether ``cid`` is currently listening for a relay on ``(bucket, group)``."""
+        return (cid, bucket, group) in self._listeners
 
     # -- entry point -----------------------------------------------------------
 
@@ -204,7 +201,7 @@ class RelayRegistry:
         peer_ip: str,
     ) -> None:
         """Hold one listener's control stream open and consume its keepalives."""
-        key = (model.cid, model.bucket)
+        key = (model.cid, model.bucket, model.group)
         previous = self._listeners.get(key)
         if previous is not None and previous.writer is not writer:
             # A reconnecting peer replaces its own listener: the previous control
@@ -230,6 +227,7 @@ class RelayRegistry:
                         pending,
                         max_bytes=_CONTROL_FRAME_BYTES,
                         idle_timeout=self._idle_timeout,
+                        frame_timeout=FRAME_READ_TIMEOUT,
                     )
                 except FrameTooLarge:
                     # The control stream carries only keepalives, so an oversized
@@ -265,18 +263,19 @@ class RelayRegistry:
         peer_ip: str,
     ) -> None:
         """Pair the requester with a listener, then pump until either side ends."""
-        listener = self._listeners.get((model.target_cid, model.bucket))
+        listener = self._listeners.get((model.target_cid, model.bucket, model.group))
         if listener is None:
             await self._deny(writer, "relay_unavailable")
             return
-        if not self._admit(peer_ip, model.bucket):
+        source = source_key(peer_ip)
+        if not self._admit(source, model.bucket):
             await self._deny(writer, "overloaded")
             return
         relay_id = secrets.token_hex(RELAY_ID_BYTES)
         session = _Pending(
             listener=listener,
             dialer_cid=model.cid,
-            dialer_ip=peer_ip,
+            dialer_source=source,
             dialer_reader=reader,
             dialer_writer=writer,
             bucket=model.bucket,
@@ -374,6 +373,8 @@ class RelayRegistry:
                 name="relay-forward-acceptor",
             ),
         ]
+        if self._shaper is not None:
+            self._shaper.open(session.dialer_source)
         watchdog = asyncio.create_task(self._idle_watch(session))
         # The watchdog is one of the awaited tasks: when it fires (idle past
         # the deadline) the pump unblocks and cancels the two forwards, so a
@@ -386,6 +387,8 @@ class RelayRegistry:
             for task in pump_tasks:
                 task.cancel()
             await asyncio.gather(*pump_tasks, return_exceptions=True)
+            if self._shaper is not None:
+                self._shaper.close(session.dialer_source)
             self.stats.relay_session_closed()
             debug_event(
                 "relay session close",
@@ -425,7 +428,7 @@ class RelayRegistry:
         """
         session_bytes = self.quotas.session_bytes
         stats = self.stats
-        bandwidth = self._bandwidth
+        shaper = self._shaper
         while True:
             try:
                 chunk = await reader.read(RELAY_BUFFER_BYTES)
@@ -439,8 +442,8 @@ class RelayRegistry:
                 debug_event("relay session byte cap", cid=session.dialer_cid, bytes=session.bytes)
                 return
             stats.relay_bytes(len(chunk))
-            if bandwidth is not None:
-                wait = bandwidth.charge(len(chunk))
+            if shaper is not None:
+                wait = shaper.charge(session.dialer_source, len(chunk))
                 if wait:
                     await asyncio.sleep(wait)
             try:
@@ -451,7 +454,7 @@ class RelayRegistry:
 
     # -- quotas ----------------------------------------------------------------
 
-    def _admit(self, peer_ip: str, bucket: str) -> bool:
+    def _admit(self, source: str, bucket: str) -> bool:
         """Reserve one session slot, or report ``overloaded`` (node capacity).
 
         The global, per-source and per-bucket ceilings mirror the routing-table
@@ -460,12 +463,12 @@ class RelayRegistry:
         """
         if self._sessions >= self.quotas.max_sessions:
             return False
-        if self._per_ip.get(peer_ip, 0) >= self.quotas.max_sessions_per_ip:
+        if self._per_ip.get(source, 0) >= self.quotas.max_sessions_per_ip:
             return False
         if self._per_bucket.get(bucket, 0) >= self.quotas.max_sessions_per_bucket:
             return False
         self._sessions += 1
-        self._per_ip[peer_ip] = self._per_ip.get(peer_ip, 0) + 1
+        self._per_ip[source] = self._per_ip.get(source, 0) + 1
         self._per_bucket[bucket] = self._per_bucket.get(bucket, 0) + 1
         return True
 
@@ -476,7 +479,7 @@ class RelayRegistry:
         session.reserved = False
         self._sessions = max(0, self._sessions - 1)
         for counters, key in (
-            (self._per_ip, session.dialer_ip),
+            (self._per_ip, session.dialer_source),
             (self._per_bucket, session.bucket),
         ):
             current = counters.get(key, 0) - 1

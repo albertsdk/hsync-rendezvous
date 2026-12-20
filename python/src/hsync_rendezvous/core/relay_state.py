@@ -11,7 +11,8 @@ import asyncio
 import time
 from dataclasses import dataclass, field
 
-from hsync_rendezvous.protocol.frames import RdvRelayAttach, RdvRelayConnect, RdvRelayListen
+from hsync_common.protocol.rendezvous import RdvRelayAttach, RdvRelayConnect, RdvRelayListen
+
 from hsync_rendezvous.protocol.streams import ByteReader, ByteWriter
 
 __all__ = [
@@ -68,7 +69,7 @@ class Listener:
 class Pending:
     listener: Listener
     dialer_cid: str
-    dialer_ip: str
+    dialer_source: str
     dialer_reader: ByteReader
     dialer_writer: ByteWriter
     bucket: str

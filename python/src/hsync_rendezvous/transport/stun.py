@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from typing import cast
 
+from hsync_common.ratelimit import TokenBucketLimiter
 from hsync_common.stun import STUN_HEADER_BYTES
 from hsync_common.stun import binding_response as _binding_response
 from hsync_common.stun import is_binding_request as _is_binding_request
@@ -29,7 +30,7 @@ from hsync_rendezvous.core.limits import (
     STUN_MAX_TRACKED_IPS,
     STUN_RATE_PER_SECOND,
 )
-from hsync_rendezvous.core.ratelimit import TokenBucketLimiter
+from hsync_rendezvous.core.source import source_key
 from hsync_rendezvous.protocol.streams import Address, DatagramSender
 
 __all__ = [
@@ -87,7 +88,7 @@ class StunResponder:
         if not is_binding_request(data):
             return False
         source = str(addr[0])
-        if not self._requests.allow(source):
+        if not self._requests.allow(source_key(source)):
             self.dropped += 1
             debug_event("stun refused rate", peer=source)
             return True

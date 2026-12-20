@@ -97,7 +97,7 @@ from hsync_rendezvous.upnp import UpnpManager
 app = typer.Typer(
     help=(
         "HSYNC P2P rendezvous node (no-log, in-memory, zero-knowledge). "
-        "Speaks 'rdv/1' over QUIC/UDP 443."
+        "Speaks 'rdv/1' over QUIC/UDP and TLS/TCP, port 443 by default."
     ),
     add_completion=False,
     # Multi-command mode ('run' subcommand) while still allowing top-level
@@ -885,6 +885,7 @@ async def _async_main(handler: RendezvousHandler, plan: _NodePlan) -> None:
         ConnectionGuard(
             active_max=plan.limits.max_active_connections_per_ip,
             global_max=plan.limits.max_active_connections,
+            max_tracked_ips=plan.limits.max_limiter_keys,
             stats=plan.stats,
         )
         if plan.enforce_rate_limits

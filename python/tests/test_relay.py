@@ -13,16 +13,16 @@ import asyncio
 import json
 
 import pytest
-
-from hsync_rendezvous.core.relay import PrefixedReader, RelayHandoff, RelayQuotas, RelayRegistry
-from hsync_rendezvous.core.stats import NodeStats
-from hsync_rendezvous.protocol import relay_wire
-from hsync_rendezvous.protocol.frames import (
+from hsync_common.protocol.rendezvous import (
     RdvRelayAttach,
     RdvRelayConnect,
     RdvRelayListen,
     RdvRelayPing,
 )
+
+from hsync_rendezvous.core.relay import PrefixedReader, RelayHandoff, RelayQuotas, RelayRegistry
+from hsync_rendezvous.core.stats import NodeStats
+from hsync_rendezvous.protocol import relay_wire
 
 CID = "A1b2C3d4E5f6G7h8I9j0K"
 PEER_CID = "L0m1N2o3P4q5R6s7T8u9V"
@@ -163,6 +163,82 @@ async def test_without_a_listener_the_requester_is_refused() -> None:
     await registry.run(_connect(), reader=dialer.to_server, writer=dialer.writer, peer_ip=DIALER_IP)
     assert (await dialer.line())["error"] == "relay_unavailable"
     assert registry.sessions == 0
+
+
+async def test_the_per_source_session_cap_spans_an_ipv6_slash_64() -> None:
+    """Regression: each address of a /64 got its own relay-session quota."""
+    registry = _registry(
+        quotas=RelayQuotas(max_sessions=4, max_sessions_per_ip=1, max_sessions_per_bucket=4)
+    )
+    _listener, listener_task = await _open_listener(registry)
+    first = Side()
+    first_task = asyncio.create_task(
+        registry.run(
+            _connect(), reader=first.to_server, writer=first.writer, peer_ip="2001:db8:9::1"
+        )
+    )
+    assert (await first.line())["type"] == "relay_ok"
+    second = Side()
+    await registry.run(
+        _connect(), reader=second.to_server, writer=second.writer, peer_ip="2001:db8:9::2"
+    )
+    assert (await second.line())["error"] == "overloaded"
+    for task in (listener_task, first_task):
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def _relayed_pair(
+    registry: RelayRegistry, listener: Side, dialer_ip: str
+) -> tuple[Side, Side, list[asyncio.Task]]:
+    """Pair one requester from ``dialer_ip`` with the open listener."""
+    dialer = Side()
+    connect_task = asyncio.create_task(
+        registry.run(_connect(), reader=dialer.to_server, writer=dialer.writer, peer_ip=dialer_ip)
+    )
+    relay_id = (await listener.line())["relay_id"]
+    assert (await dialer.line())["type"] == "relay_ok"
+    acceptor = Side()
+    attach_task = asyncio.create_task(
+        registry.run(
+            _attach(CID, relay_id),
+            reader=acceptor.to_server,
+            writer=acceptor.writer,
+            peer_ip=LISTENER_IP,
+        )
+    )
+    return dialer, acceptor, [connect_task, attach_task]
+
+
+async def test_concurrent_sessions_stay_under_the_aggregate_bandwidth() -> None:
+    """Regression: a throttled chunk was sent unpaid, so N sessions got ~N x the cap."""
+    rate = 32 * 1024
+    registry = _registry(
+        quotas=RelayQuotas(
+            max_sessions=8, max_sessions_per_ip=8, max_sessions_per_bucket=8, bytes_per_second=rate
+        )
+    )
+    listener, listener_task = await _open_listener(registry)
+    tasks = [listener_task]
+    pairs = []
+    for index in range(4):
+        dialer, acceptor, pair_tasks = await _relayed_pair(
+            registry, listener, f"198.51.100.{index + 1}"
+        )
+        pairs.append((dialer, acceptor))
+        tasks.extend(pair_tasks)
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    for dialer, _acceptor in pairs:
+        dialer.send(b"z" * rate)
+    for _dialer, acceptor in pairs:
+        await asyncio.wait_for(acceptor.from_server.readexactly(rate), 10)
+    elapsed = loop.time() - started
+    # 4 s of traffic at the cap, one of which the burst absorbs.
+    assert elapsed >= 2.5, f"aggregate cap not enforced: {elapsed:.2f}s"
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def test_the_session_cap_answers_overloaded() -> None:
@@ -329,3 +405,33 @@ def test_is_ping_narrows_wire_failures_to_validation(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(relay_wire, "RDV_FRAME_ADAPTER", _BrokenAdapter)
     with pytest.raises(RuntimeError, match="adapter bug"):
         relay_wire.is_ping(b"{}", CID, BUCKET)
+
+
+async def test_a_requester_reaches_only_the_listener_of_its_own_group() -> None:
+    """Listeners are keyed ``(cid, bucket, group)``, like the routing record."""
+    registry = _registry()
+    listener = Side()
+    grouped = RelayHandoff(
+        RdvRelayListen(
+            protocol_version="rdv/1", type="relay_listen", cid=CID, bucket=BUCKET, group="home"
+        )
+    )
+    task = asyncio.create_task(
+        registry.run(
+            grouped, reader=listener.to_server, writer=listener.writer, peer_ip=LISTENER_IP
+        )
+    )
+    await asyncio.sleep(0)
+    await listener.line()
+    try:
+        assert registry.has_listener(CID, BUCKET, "home")
+        assert registry.has_listener(CID, BUCKET) is False
+        dialer = Side()
+        await registry.run(
+            _connect(), reader=dialer.to_server, writer=dialer.writer, peer_ip=DIALER_IP
+        )
+        assert (await dialer.line())["error"] == "relay_unavailable"
+        assert registry.sessions == 0
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)

@@ -17,10 +17,10 @@ import pytest
 from aioquic.asyncio import connect
 from aioquic.asyncio.protocol import QuicConnectionProtocol
 from aioquic.quic.configuration import QuicConfiguration
+from hsync_common.protocol.rdv_tokens import derive_bucket_token
 from pydantic import SecretStr
 
 from hsync_rendezvous.core.handler import RendezvousHandler
-from hsync_rendezvous.core.tokens import derive_bucket_token
 from hsync_rendezvous.server import (
     RDV_ALPN,
     ConnectionGuard,
@@ -135,12 +135,12 @@ async def test_loopback_register_query_and_protected_refusal() -> None:
         protected_buckets=("shared",),
         group_keys={"shared": SecretStr("kshared")},
     )
-    server, port, _identity = await start_server("127.0.0.1", 0, handler, retry=True)
+    server, port, identity = await start_server("127.0.0.1", 0, handler, retry=True)
     try:
         client_config = QuicConfiguration(
             is_client=True, alpn_protocols=[RDV_ALPN], verify_mode=ssl.CERT_NONE
         )
-        token = derive_bucket_token(b"kshared", "shared")
+        token = derive_bucket_token(b"kshared", "shared", identity.fingerprint)
         async with connect("127.0.0.1", port, configuration=client_config) as protocol:
             # register on a protected bucket without token → token_required
             response = await _exchange(protocol, _register_frame(None))
@@ -263,12 +263,12 @@ async def test_loopback_private_node_requires_token_on_every_bucket() -> None:
     the refusal uniform on the wire.
     """
     handler = RendezvousHandler(private=True, group_keys={"shared": SecretStr("kshared")})
-    server, port, _identity = await start_server("127.0.0.1", 0, handler, retry=True)
+    server, port, identity = await start_server("127.0.0.1", 0, handler, retry=True)
     try:
         client_config = QuicConfiguration(
             is_client=True, alpn_protocols=[RDV_ALPN], verify_mode=ssl.CERT_NONE
         )
-        token = derive_bucket_token(b"kshared", "shared")
+        token = derive_bucket_token(b"kshared", "shared", identity.fingerprint)
         async with connect("127.0.0.1", port, configuration=client_config) as protocol:
             # no token → uniform refusal on register and query
             response = await _exchange(protocol, _register_frame(None))
@@ -496,3 +496,40 @@ def test_the_relay_headroom_is_a_separate_budget() -> None:
     over_relay_budget._spawn_stream(object(), writer)
     assert writer.closed is True
     assert listener._relay_streams == MAX_SESSIONS_PER_CONNECTION
+
+
+# --- connection guard: bounded per-IP handshake state ------------------------
+
+
+def test_guard_sweep_forgets_the_handshake_state_of_quiet_ips() -> None:
+    """Regression: every source IP ever admitted stayed in the handshake map."""
+    guard = ConnectionGuard(handshake_rate=1.0, handshake_burst=2, active_max=10)
+    for index in range(100):
+        ip = f"2001:db8:{index:x}::1"
+        assert guard.admit(ip, now=0.0)
+        guard.release(ip, now=0.0)
+    assert len(guard._handshakes._buckets) == 100
+    assert guard.evict_stale(now=1.0) == 0  # buckets not refilled yet: kept
+    guard.evict_stale(now=2.0)  # horizon = burst / rate
+    assert len(guard._handshakes._buckets) == 0
+    assert guard.open_count("2001:db8:0::1") == 0
+
+
+def test_guard_caps_the_tracked_source_population() -> None:
+    """Source churn between two sweeps cannot grow the handshake map past the cap."""
+    guard = ConnectionGuard(handshake_rate=1.0, handshake_burst=2, max_tracked_ips=8)
+    for index in range(100):
+        assert guard.admit(f"2001:db8:{index:x}::1", now=0.0)
+    assert len(guard._handshakes._buckets) == 8
+
+
+def test_guard_budgets_one_ipv6_slash_64_as_one_source() -> None:
+    """Regression: every address of a /64 opened a fresh per-IP budget."""
+    guard = ConnectionGuard(handshake_rate=1.0, handshake_burst=100, active_max=2)
+    assert guard.admit("2001:db8:1:2::1", now=0.0)
+    assert guard.admit("2001:db8:1:2::2", now=0.0)
+    assert not guard.admit("2001:db8:1:2::3", now=0.0)
+    assert guard.open_count("2001:db8:1:2::ffff") == 2
+    assert guard.admit("2001:db8:1:3::1", now=0.0)
+    guard.release("2001:db8:1:2::2", now=0.0)
+    assert guard.admit("2001:db8:1:2::3", now=0.0)

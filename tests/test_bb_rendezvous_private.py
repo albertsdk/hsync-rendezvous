@@ -13,8 +13,8 @@ import json
 import pytest
 from harness import (
     RdvClient,
-    derive_bucket_token,
     leave_frame,
+    node_bucket_token,
     query_frame,
     random_cid,
     register_frame,
@@ -45,7 +45,7 @@ def test_private_banner_announces_the_mode(rendezvous_factory, bucket, group_key
 async def test_every_frame_requires_a_token(rendezvous_factory, bucket, group_key, rng) -> None:
     # Given: a private node with a provisioned bucket key
     handle = rendezvous_factory(private=True, keys={bucket: group_key})
-    token = derive_bucket_token(group_key.encode("utf-8"), bucket)
+    token = await node_bucket_token(handle.port, group_key.encode("utf-8"), bucket)
     cid = random_cid(rng)
     async with RdvClient(handle.port) as client:
         # When: register/query are attempted without a token
@@ -91,7 +91,7 @@ async def test_private_leave_requires_the_token(rendezvous_factory, bucket, grou
     """An anonymous leave must not evict a registered peer on a private node."""
     # Given: a private node with a provisioned key and a registered peer
     handle = rendezvous_factory(private=True, keys={bucket: group_key})
-    token = derive_bucket_token(group_key.encode("utf-8"), bucket)
+    token = await node_bucket_token(handle.port, group_key.encode("utf-8"), bucket)
     cid = random_cid(rng)
     async with RdvClient(handle.port) as client:
         await client.exchange(register_frame(cid, bucket, token=token))
@@ -115,7 +115,7 @@ async def test_envvar_enables_private_mode(rendezvous_factory, bucket, group_key
         keys={bucket: group_key},
         env_extra={"HSYNC_RENDEZVOUS_PRIVATE": "1"},
     )
-    token = derive_bucket_token(group_key.encode("utf-8"), bucket)
+    token = await node_bucket_token(handle.port, group_key.encode("utf-8"), bucket)
     cid = random_cid(rng)
     async with RdvClient(handle.port) as client:
         # When: an anonymous query and an authenticated register are sent

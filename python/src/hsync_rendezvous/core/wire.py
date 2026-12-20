@@ -1,7 +1,7 @@
 """Hand-assembled ``rdv/1`` reply serialization.
 
 The response/ack envelopes carry only server-controlled values (a fixed protocol
-version/type, integers, the ASCII ``RdvError`` literal and the observed socket
+version/type, integers, the ASCII ``RdvQueryError`` literal and the observed socket
 endpoint), so they are assembled without a pydantic round-trip; peer fragments
 are still produced by the pydantic adapter. Keeping the byte layout here (pure
 functions) leaves ``RendezvousHandler`` focused on the matching logic, while the
@@ -10,22 +10,27 @@ byte-for-byte contract stays pinned by the handler tests.
 
 from __future__ import annotations
 
-from hsync_rendezvous.core.routing import PeerRecord
-from hsync_rendezvous.protocol.frames import (
-    MAX_RELAY_ENDPOINTS,
+from hsync_common.protocol.rendezvous import (
     PROTOCOL_VERSION_RDV,
-    RDV_PEER_ADAPTER,
     BucketProto,
     Endpoint,
-    RdvError,
     RdvPeer,
+    RdvQueryError,
 )
+from pydantic import TypeAdapter
+
+from hsync_rendezvous.core.limits import MAX_RELAY_ENDPOINTS
+from hsync_rendezvous.core.routing import PeerRecord
 
 __all__ = [
     "ack_bytes",
     "peer_fragment",
     "response_bytes",
 ]
+
+# Serializes one peer to bytes, so a record caches its response fragment
+# (``PeerRecord.wire``) instead of the ``RdvPeer`` model.
+_PEER_ADAPTER: TypeAdapter[RdvPeer] = TypeAdapter(RdvPeer)
 
 # Pre-encoded once: the response envelope embeds it on every reply.
 _PROTOCOL_VERSION_BYTES: bytes = PROTOCOL_VERSION_RDV.encode("ascii")
@@ -35,17 +40,16 @@ def response_bytes(
     *,
     ttl: float,
     peers: list[bytes],
-    error: RdvError | None,
+    error: RdvQueryError | None,
     retry_after: int | None,
 ) -> bytes:
     """Assemble the response envelope around pre-serialized peer fragments.
 
     The envelope carries only server-controlled values (a fixed protocol
-    version/type, integers, and the ASCII ``RdvError`` literal), so it needs no
+    version/type, integers, and the ASCII ``RdvQueryError`` literal), so it needs no
     JSON escaping; every peer fragment is still produced by the pydantic adapter
-    (:func:`peer_fragment`). Byte-for-byte identical to what the test-side
-    pydantic mirror (``tests/rdv_response``) emits — pinned by
-    ``test_response_bytes_match_the_pydantic_serializer``.
+    (:func:`peer_fragment`). Byte-for-byte identical to the ``RdvResponse``
+    model dump — pinned by ``test_response_bytes_match_the_pydantic_serializer``.
     """
     error_field = b"null" if error is None else b'"' + error.encode("ascii") + b'"'
     retry_field = b"null" if retry_after is None else str(retry_after).encode("ascii")
@@ -83,10 +87,11 @@ def ack_bytes(
     re-validate already-trusted values. Byte-identical to the model dump — pinned
     by ``test_ack_bytes_match_the_pydantic_serializer``.
     """
+    proto_bytes: bytes = proto.encode("ascii")
     return (
         b'{"protocol_version":"' + _PROTOCOL_VERSION_BYTES + b'","type":"ack","observed_endpoint":'
         b'{"proto":"'
-        + proto.encode("ascii")
+        + proto_bytes
         + b'","ip":"'
         + peer_ip.encode("ascii")
         + b'","port":'
@@ -142,7 +147,8 @@ def peer_fragment(record: PeerRecord) -> bytes:
         inbound=record.inbound,
         epoch=record.epoch,
         sync_direction=record.sync_direction,
+        adv_mac=record.adv_mac,
     )
-    fragment = RDV_PEER_ADAPTER.dump_json(peer)
+    fragment = _PEER_ADAPTER.dump_json(peer)
     record.wire = fragment
     return fragment

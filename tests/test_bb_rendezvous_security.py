@@ -56,8 +56,8 @@ from harness import (
     RawOutcome,
     RdvClient,
     client_config,
-    derive_bucket_token,
     leave_frame,
+    node_bucket_token,
     query_frame,
     random_bucket,
     random_cid,
@@ -174,7 +174,7 @@ async def test_cross_bucket_token_is_refused(rendezvous_factory, group_key, rng)
     handle = rendezvous_factory(
         protected=[bucket_a, bucket_b], keys={bucket_a: group_key, bucket_b: group_key}
     )
-    token_a = derive_bucket_token(group_key.encode("utf-8"), bucket_a)
+    token_a = await node_bucket_token(handle.port, group_key.encode("utf-8"), bucket_a)
     async with RdvClient(handle.port) as client:
         # When: bucket A's token is replayed against bucket B, then used on A
         hijack = await client.exchange(query_frame(bucket_b, token=token_a))
@@ -192,8 +192,8 @@ async def test_leave_with_foreign_bucket_token_cannot_evict(
     # Given: a private node with two provisioned buckets and a peer in bucket A
     other = bucket + "z"
     handle = rendezvous_factory(private=True, keys={bucket: group_key, other: group_key})
-    token_a = derive_bucket_token(group_key.encode("utf-8"), bucket)
-    token_b = derive_bucket_token(group_key.encode("utf-8"), other)
+    token_a = await node_bucket_token(handle.port, group_key.encode("utf-8"), bucket)
+    token_b = await node_bucket_token(handle.port, group_key.encode("utf-8"), other)
     cid = random_cid(rng)
     async with RdvClient(handle.port) as client:
         await client.exchange(register_frame(cid, bucket, token=token_a))

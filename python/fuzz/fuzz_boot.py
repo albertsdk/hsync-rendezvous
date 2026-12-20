@@ -42,15 +42,16 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from pydantic import SecretStr
-
-from hsync_rendezvous import upnp
-from hsync_rendezvous.core.handler import RendezvousHandler
-from hsync_rendezvous.core.tokens import (
+from hsync_common import upnp
+from hsync_common.protocol.rdv_tokens import (
     derive_bucket_token,
     is_valid_bucket_token,
     verify_bucket_token,
 )
+from pydantic import SecretStr
+
+from hsync_rendezvous.core.handler import RendezvousHandler
+from hsync_rendezvous.core.relay import RelayHandoff
 
 __all__ = [
     "PEER_IP",
@@ -106,9 +107,13 @@ def render(raw: Any) -> str:
     return repr(raw[:200] if isinstance(raw, (bytes, str)) else raw)
 
 
+# The TLS identity the fuzzed handler serves (tokens are bound to it).
+NODE_FP = "sha256:" + "ab" * 32
+
+
 def token_for(key: bytes, bucket: str) -> str:
     """Derived bucket token for probe/harness frames (see ``tokens.py``)."""
-    return derive_bucket_token(key, bucket)
+    return derive_bucket_token(key, bucket, NODE_FP)
 
 
 def templates() -> dict[str, dict]:
@@ -190,7 +195,8 @@ _EXTRA_KEYS = ("file_search", "evil", "bucket_token_dup", "type", "__proto__")
 
 
 def seed_corpus() -> list[bytes]:
-    """Spec fixtures + rendered templates, as byte-mutation starting points."""
+    """Spec fixtures (valid and invalid vectors) + rendered templates, as seeds."""
+    fixtures = Path(__file__).resolve().parents[2] / "fixtures"
     corpus: list[bytes] = []
     for name in (
         "rendezvous-register.json",
@@ -198,8 +204,10 @@ def seed_corpus() -> list[bytes]:
         "rendezvous-ack.json",
         "rendezvous-response.json",
     ):
-        path = Path(__file__).resolve().parents[2] / "fixtures" / name
-        corpus.append(path.read_bytes())
+        corpus.append((fixtures / name).read_bytes())
+    invalid = json.loads((fixtures / "rendezvous-invalid-frames.json").read_text("utf-8"))
+    for vector in invalid["frames"]:
+        corpus.append(json.dumps(vector["frame"]).encode("utf-8"))
     for frame in templates().values():
         corpus.append(json.dumps(frame).encode("utf-8"))
     return corpus
@@ -355,10 +363,11 @@ def fresh_handler() -> RendezvousHandler:
             "shared": SecretStr(_KEY_SHARED.decode("utf-8")),
             "private": SecretStr(_KEY_PRIVATE.decode("utf-8")),
         },
+        node_fingerprint=NODE_FP,
     )
 
 
-def handle_one(handler: RendezvousHandler, raw: bytes) -> bytes | None:
+def handle_one(handler: RendezvousHandler, raw: bytes) -> bytes | RelayHandoff | None:
     """Run one fuzzed frame through the handler under the fuzz invariants.
 
     The invariants (never raises; reply shaped; no cross-record/cross-bucket
@@ -374,9 +383,13 @@ def handle_one(handler: RendezvousHandler, raw: bytes) -> bytes | None:
     return out
 
 
-def assert_reply(raw: bytes, out: bytes | None) -> None:
-    """Reply invariants, independent of how the input was generated."""
-    if out is None:
+def assert_reply(raw: bytes, out: bytes | RelayHandoff | None) -> None:
+    """Reply invariants, independent of how the input was generated.
+
+    An admitted relay frame is handed off to the connection (no reply line yet);
+    a refused one is answered with ``relay_error``.
+    """
+    if out is None or isinstance(out, RelayHandoff):
         return
     try:
         frame = json.loads(out)
@@ -385,13 +398,12 @@ def assert_reply(raw: bytes, out: bytes | None) -> None:
     if not isinstance(frame, dict):
         raise Finding(f"reply is not an object — input={render(raw)} output={render(out)}")
     kind = frame.get("type")
-    _check(kind in ("ack", "response"), f"reply type {kind!r}", raw)
+    _check(kind in ("ack", "response", "relay_error"), f"reply type {kind!r}", raw)
     error = frame.get("error")
-    _check(
-        error in (None, "token_required", "rate_limited", "overloaded"),
-        f"reply error {error!r} outside the documented domain",
-        raw,
-    )
+    domain: tuple[str | None, ...] = (None, "token_required", "rate_limited", "overloaded")
+    if kind == "relay_error":
+        domain = ("token_required", "rate_limited", "relay_unavailable")
+    _check(error in domain, f"reply error {error!r} outside the documented domain", raw)
     if error in ("rate_limited", "overloaded"):
         retry = frame.get("retry_after")
         _check(isinstance(retry, int) and retry >= 1, f"retry_after {retry!r}", raw)
@@ -424,7 +436,7 @@ def _fuzz_tokens(rng: random.Random) -> None:
     result = verify_bucket_token(expected, text)
     _check(isinstance(result, bool), "verify_bucket_token domain", text)
     _check(verify_bucket_token(expected, expected) is True, "self-verify must be true", expected)
-    _check(len(derive_bucket_token(b"seed", text)) == 64, "derived token shape", text)
+    _check(len(derive_bucket_token(b"seed", text, NODE_FP)) == 64, "derived token shape", text)
     if ok and not result:
         # A grammar-valid token that is itself the expectation must verify.
         _check(verify_bucket_token(text, text) is True, "valid token self-verify", text)

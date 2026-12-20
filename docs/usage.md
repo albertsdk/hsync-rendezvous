@@ -37,7 +37,7 @@ hsync-rendezvous --version
 | `--relay` / `--no-relay` | *(enabled)* | Relay the peers' opaque bytes (`rdv/1` relay frames), so two peers that no inbound NAT mapping reaches can still run their data plane through this node. **On by default**; `--no-relay` disables it. Without the relay the node answers every relay frame with `relay_unavailable` and only directly reachable peers connect. Relaying spends the node's uplink, which is why the aggregate rate and the other bounds below stay in force. The node never terminates or inspects the relayed payload. Environment variable form: `HSYNC_RENDEZVOUS_RELAY=0` disables, `=1` forces. |
 | `--relay-idle-timeout` | `120` | Seconds without traffic in either direction before a relayed session (or a listener control stream) is closed. Range `30..3600`. |
 | `--relay-session-bytes` | `0` | Close a relayed session after this many forwarded bytes (`0` = no per-session cap; the byte rate stays the primary bound). |
-| `--relay-bandwidth` | `8192` | Aggregate relay throughput cap in KiB/s (`0` = unlimited). Excess traffic is throttled by backpressure, never dropped. |
+| `--relay-bandwidth` | `8192` | Aggregate relay throughput cap in KiB/s (`0` = unlimited), shared equally among the sources currently relaying. Excess traffic is throttled by backpressure, never dropped. |
 | `--ttl` | `60` | Record TTL in seconds (1–3600). Peers refresh every 30 s by default, so 60 s leaves one refresh of headroom. It must stay **above** the clients' refresh interval (`HSYNC_RENDEZVOUS_REFRESH_INTERVAL`, 30 s by default): a shorter TTL expires live records between two refreshes. Lower it only when the clients refresh more often (tests). |
 | `--debug` | *(disabled flag)* | Emit the full operation log to stderr (opt-in): connections, frames, decisions, record changes and TTL sweeps, **including the peer identity** (CID, bucket, IP, port). Every line is timestamped and self-identifying (`2026-09-30T10:30:45.123Z - hsync-rendezvous[1234] debug: …`). Stderr only — never written to disk; without it no peer data leaves memory. Environment variable form: `HSYNC_RENDEZVOUS_DEBUG=1`. |
 | `--ready-file` | *(none)* | Write the process PID to this path once the listener is bound (readiness seam, contains no peer data). Environment variable form: `HSYNC_RENDEZVOUS_READY_FILE`. An unwritable path fails fast with exit code 4. |
@@ -180,9 +180,11 @@ HSYNC_RENDEZVOUS_PROTECTED_BUCKETS=shared,home hsync-rendezvous run \
 
 Notes:
 
-- Clients derive the same `bucket_token` from the group key with
-  `HMAC-SHA256(key, "rdv/1" || bucket)[:32]` and send only the derived token
-  (64 lowercase hex chars) on `register`/`refresh`/`query`.
+- Clients never send the group key: they send a `bucket_token` derived from it
+  and from this node's certificate fingerprint (64 lowercase hex chars), and
+  only after the node has asked for one. A token is therefore valid on this node
+  only, and an open node never receives one. The derivation is defined in the
+  protocol specification (`protocol-spec/rdv-1.md`, section "Auth").
 - Wrong or missing tokens are answered uniformly with `token_required` and
   rate-limited (a per-IP failed-token budget answers `rate_limited` with
   `retry_after`); the node never reveals whether a bucket exists.
@@ -249,7 +251,8 @@ Notes:
    `--private` with an empty file is a configuration error (exit 2): provision
    at least one key before enabling private mode.
 3. Distribute the same key to the clients allowed in that bucket: they derive
-   `HMAC-SHA256(key, "rdv/1" || bucket)[:32]` and send only the derived token.
+   the node-bound token from it and send only the token. Nothing else is
+   distributed for the token: the clients already pin this node's certificate.
 
 **Revocation is key rotation** — there is no per-peer account to disable.
 Replace the key in the group-keys file, restart the node and redistribute the new
@@ -322,11 +325,18 @@ master election they would run on a local network:
 - No field is a timestamp: the client election never reads a clock, so a
   skewed clock cannot win mastership.
 
-Like `capacity`, the advertisement is **advisory only**: it is not
-authenticated, the node never interprets it, and the data plane still
-authenticates every peer by TLS certificate pinning. A changed value (a device
-becoming master, or giving the role up) is published with a new `register`;
-`refresh` never alters it.
+Like `capacity`, the advertisement is **advisory** for the node: it never
+interprets it, and the data plane still authenticates every peer by TLS
+certificate pinning. A changed value (a device becoming master, or giving the
+role up) is published with a new `register`; `refresh` never alters it.
+
+A device configured with a group key also signs its advertisement with
+`adv_mac`, a MAC the node cannot compute or check (it never holds the key): the
+node only checks its format and relays it unchanged. Devices that share the key
+honour another device's advertisement only when its `adv_mac` verifies, so a
+stranger who registers on an open bucket can be listed but can never become
+the master. Devices without a group key cannot tell a forged advertisement
+from a real one: configure a group key on every device that uses a public node.
 
 ## Privacy and anonymity model
 
@@ -399,7 +409,13 @@ can rely on.
   cannot buffer unbounded input. A connection or handshake flood is throttled
   without external help (works with a bare listener, no firewall/nginx needed for
   per-source floods; a distributed volumetric attack still needs upstream
-  mitigation).
+  mitigation). Every per-source budget counts an IPv6 source as its whole /64
+  network, so a host cannot gain fresh budgets by rotating addresses inside it.
+- **Bounded sessions**: a request frame must arrive within a few seconds of its
+  first byte, and a session's request phase has an absolute lifetime, so a peer
+  that trickles bytes or never stops sending cannot hold a connection open
+  indefinitely. A data-relay session is not affected: it keeps its own idle
+  timeout and byte/bandwidth limits.
 - **Layered in-memory rate limits**, every window keyed by source address so one
   peer cannot exhaust another's budget: a per-IP admission bucket over every
   valid frame, per-`(IP, bucket)` windows for `register`/`refresh`, `query` and

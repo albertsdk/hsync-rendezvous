@@ -10,14 +10,15 @@ from contextlib import contextmanager
 from unittest.mock import patch
 
 import pytest
+from hsync_common.protocol.rdv_tokens import derive_bucket_token
 from pydantic import SecretStr
 
 from hsync_rendezvous.core import handler_policy
 from hsync_rendezvous.core.handler import RendezvousConfigError, RendezvousHandler
-from hsync_rendezvous.core.tokens import derive_bucket_token
 from hsync_rendezvous.core.wire import peer_fragment
 
 CID = "A1b2C3d4E5f6G7h8I9j0K"
+NODE_FP = "sha256:" + "ab" * 32  # the identity the tested node serves
 CID2 = "abcdefghijklmnopqrstu"
 FP = "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99"
 KEY = b"group-secret"
@@ -46,6 +47,7 @@ def make_handler(
         protected_buckets=protected,
         private=private,
         group_keys={bucket: SecretStr(key) for bucket, key in keys.items()},
+        node_fingerprint=NODE_FP,
     )
 
 
@@ -440,7 +442,7 @@ def test_protected_bucket_uniform_token_required() -> None:
 
 def test_protected_bucket_correct_token_returns_peers() -> None:
     h = make_handler(protected=("shared",))
-    token = derive_bucket_token(b"kshared", "shared")
+    token = derive_bucket_token(b"kshared", "shared", NODE_FP)
     send(h, register_frame(token=token), peer_ip="198.51.100.7", peer_port=1)
     response = decoded(send(h, query_frame(token=token), peer_ip="10.0.0.1", peer_port=1))
     assert response is not None
@@ -485,7 +487,7 @@ def test_open_mode_ignores_keys_of_undeclared_buckets() -> None:
 
 def test_private_node_gates_every_bucket() -> None:
     h = make_handler(private=True, keys={"shared": "kshared"})
-    token = derive_bucket_token(b"kshared", "shared")
+    token = derive_bucket_token(b"kshared", "shared", NODE_FP)
     # no token → uniform refusal and no record created
     resp = decoded(send(h, register_frame(token=None), peer_ip="10.0.0.1", peer_port=1))
     assert resp is not None and resp["error"] == "token_required"
@@ -562,7 +564,7 @@ def test_private_node_failed_token_budget_still_applies() -> None:
 def test_private_leave_requires_a_valid_token() -> None:
     """Private mode closes the spoofable-leave vector; refusals stay silent."""
     h = make_handler(private=True, keys={"shared": "kshared"})
-    token = derive_bucket_token(b"kshared", "shared")
+    token = derive_bucket_token(b"kshared", "shared", NODE_FP)
     send(h, register_frame(token=token), peer_ip="198.51.100.7", peer_port=1)
     assert h.routing.count(bucket="shared") == 1
     # anonymous leave → silently dropped (the spec has no leave response)
@@ -578,7 +580,7 @@ def test_private_leave_requires_a_valid_token() -> None:
 
 def test_private_leave_on_unkeyed_bucket_is_dropped() -> None:
     h = make_handler(private=True, keys={"shared": "kshared"})
-    token = derive_bucket_token(b"kshared", "shared")
+    token = derive_bucket_token(b"kshared", "shared", NODE_FP)
     send(h, register_frame(token=token), peer_ip="198.51.100.7", peer_port=1)
     send(h, leave_frame(bucket="other"), peer_ip="10.0.0.1", peer_port=1)
     assert h.routing.count(bucket="shared") == 1
@@ -634,6 +636,30 @@ def test_bad_token_attempts_rate_limited_per_ip() -> None:
     response = decoded(send(h, query_frame(token="0" * 64), peer_ip="10.0.0.5", peer_port=1))
     assert response is not None
     assert response["error"] == "rate_limited"
+
+
+def test_rotating_addresses_inside_one_ipv6_slash_64_share_the_rate_limits() -> None:
+    """Regression: a host could mint a fresh per-IP budget per address of its /64."""
+    from hsync_rendezvous.core.handler import BAD_TOKEN_IP_LIMIT
+
+    h = make_handler(protected=("shared",))
+    for index in range(BAD_TOKEN_IP_LIMIT):
+        response = decoded(
+            send(h, query_frame(token="0" * 64), peer_ip=f"2001:db8:5::{index + 1:x}", peer_port=1)
+        )
+        assert response is not None and response["error"] == "token_required"
+    rotated = decoded(send(h, query_frame(token="0" * 64), peer_ip="2001:db8:5::ffff", peer_port=1))
+    assert rotated is not None and rotated["error"] == "rate_limited"
+    other = decoded(send(h, query_frame(token="0" * 64), peer_ip="2001:db8:6::1", peer_port=1))
+    assert other is not None and other["error"] == "token_required"
+
+
+def test_record_ownership_stays_bound_to_the_exact_address() -> None:
+    """Aggregation is for budgets only: a /64 neighbour cannot take over a record."""
+    h = make_handler()
+    send(h, register_frame(cid=CID2), peer_ip="2001:db8:5::1", peer_port=1)
+    send(h, register_frame(cid=CID2, port=7777), peer_ip="2001:db8:5::2", peer_port=1)
+    assert h.routing.source_ips(CID2, "shared") == ["2001:db8:5::1"]
 
 
 def test_leave_removes_record_anonymously() -> None:
@@ -726,7 +752,7 @@ def test_partial_leave_keeps_the_cid_index_faithful() -> None:
 def test_protected_bucket_leave_with_a_valid_token_removes_from_any_source() -> None:
     """On a protected bucket a valid token authenticates the departure."""
     h = make_handler(protected=("shared",))
-    token = derive_bucket_token(b"kshared", "shared")
+    token = derive_bucket_token(b"kshared", "shared", NODE_FP)
     send(h, register_frame(token=token), peer_ip="10.0.0.1", peer_port=1)
     assert h.routing.count(bucket="shared") == 1
     # token-carrying leave from an unrelated source IP: authenticated → removed
@@ -737,7 +763,7 @@ def test_protected_bucket_leave_with_a_valid_token_removes_from_any_source() -> 
 def test_protected_bucket_leave_from_the_owner_source_needs_no_token() -> None:
     """The same-source exemption also covers protected buckets (plain departure)."""
     h = make_handler(protected=("shared",))
-    token = derive_bucket_token(b"kshared", "shared")
+    token = derive_bucket_token(b"kshared", "shared", NODE_FP)
     send(h, register_frame(token=token), peer_ip="10.0.0.1", peer_port=1)
     assert send(h, leave_frame(), peer_ip="10.0.0.1", peer_port=1) is None
     assert h.routing.count(bucket="shared") == 0
@@ -746,7 +772,7 @@ def test_protected_bucket_leave_from_the_owner_source_needs_no_token() -> None:
 def test_protected_bucket_foreign_leave_without_a_token_is_ignored() -> None:
     """Neither the source nor (a valid) token state: silently ignored."""
     h = make_handler(protected=("shared",))
-    token = derive_bucket_token(b"kshared", "shared")
+    token = derive_bucket_token(b"kshared", "shared", NODE_FP)
     send(h, register_frame(token=token), peer_ip="10.0.0.1", peer_port=1)
     assert h.routing.count(bucket="shared") == 1
     assert send(h, leave_frame(), peer_ip="10.0.0.9", peer_port=9) is None
@@ -1105,6 +1131,7 @@ def test_wire_serialization_is_compact_and_spec_ordered() -> None:
         "inbound",
         "epoch",
         "sync_direction",
+        "adv_mac",
     ]
     assert decoded_ok["peers"][0]["endpoints"][0]["host"] == "198.51.100.7"
     assert decoded_ok["peers"][0]["capacity"] == 20  # relayed advisory hint
@@ -1120,13 +1147,11 @@ def test_response_bytes_match_the_pydantic_serializer() -> None:
     """The hand-assembled response must stay byte-identical to the pydantic dump.
 
     ``_response`` concatenates cached peer fragments around a server-controlled
-    envelope; this pins that envelope against the test-side pydantic mirror
-    (``rdv_response``) so the wire format cannot drift.
+    envelope; this pins that envelope against the shared ``RdvResponse`` model so
+    the wire format cannot drift.
     """
+    from hsync_common.protocol.rendezvous import RDV_REPLY_ADAPTER, Endpoint, RdvPeer, RdvResponse
     from pydantic import TypeAdapter
-    from rdv_response import RDV_RESPONSE_ADAPTER, RdvResponse
-
-    from hsync_rendezvous.protocol.frames import Endpoint, RdvPeer
 
     peers = [
         RdvPeer(
@@ -1138,11 +1163,18 @@ def test_response_bytes_match_the_pydantic_serializer() -> None:
             version="1.0.0",
             capacity=20,
             connected=2,
+            reachable=True,
+            server_ready=False,
+            prefer_master=False,
+            never_master=False,
+            inbound=False,
+            epoch=0,
+            sync_direction="bidirectional",
         )
     ]
     fragments = [TypeAdapter(RdvPeer).dump_json(peer) for peer in peers]
     h = make_handler()
-    expected = RDV_RESPONSE_ADAPTER.dump_json(
+    expected = RDV_REPLY_ADAPTER.dump_json(
         RdvResponse(protocol_version="rdv/1", type="response", peers=peers, count=1, ttl=60)
     )
     assert h._response(peers=fragments, error=None, retry_after=None) == expected
@@ -1152,19 +1184,19 @@ def test_ack_bytes_match_the_pydantic_serializer(monkeypatch) -> None:
     """The hand-assembled ack must stay byte-identical to the pydantic dump.
 
     ``_ack`` concatenates server-controlled bytes around the socket-observed
-    endpoint; this pins that envelope against ``RDV_ACK_ADAPTER`` so the wire
-    format cannot drift.
+    endpoint; this pins that envelope against the shared ``RdvAck`` model so the
+    wire format cannot drift.
     """
-    from hsync_rendezvous.protocol.frames import (
+    from hsync_common.protocol.rendezvous import (
         PROTOCOL_VERSION_RDV,
-        RDV_ACK_ADAPTER,
+        RDV_REPLY_ADAPTER,
         ObservedEndpoint,
         RdvAck,
     )
 
     monkeypatch.setattr("hsync_rendezvous.core.handler._utc_now_z", lambda: "2026-10-09T10:00:00Z")
     h = make_handler()
-    expected = RDV_ACK_ADAPTER.dump_json(
+    expected = RDV_REPLY_ADAPTER.dump_json(
         RdvAck(
             protocol_version=PROTOCOL_VERSION_RDV,
             type="ack",
@@ -1259,7 +1291,7 @@ def test_foreign_source_cannot_renew_someone_elses_record() -> None:
 def test_token_authorized_source_may_replace_a_protected_record() -> None:
     """A token holder is authenticated bucket membership and may replace from any source."""
     h = make_handler(protected=("shared",))
-    token = derive_bucket_token(b"kshared", "shared")
+    token = derive_bucket_token(b"kshared", "shared", NODE_FP)
     send(h, register_frame(token=token, host="10.0.0.1"), peer_ip="10.0.0.1", peer_port=1)
     ack = decoded(
         send(
@@ -1481,7 +1513,7 @@ def test_prune_mass_expiry_is_not_defeated_by_max_remove() -> None:
 
 def test_relayed_peer_endpoints_are_capped() -> None:
     """A register may advertise 16 candidates; the relay carries the first four."""
-    from hsync_rendezvous.protocol.frames import MAX_RELAY_ENDPOINTS
+    from hsync_rendezvous.core.limits import MAX_RELAY_ENDPOINTS
 
     h = make_handler()
     endpoints = [
@@ -1498,7 +1530,7 @@ def test_relayed_peer_endpoints_are_capped() -> None:
 
 def test_a_response_stays_within_the_byte_budget() -> None:
     """Endpoint-heavy registrants cannot make one query emit an unbounded reply."""
-    from hsync_rendezvous.protocol.frames import MAX_RESPONSE_BYTES
+    from hsync_rendezvous.core.limits import MAX_RESPONSE_BYTES
 
     h = make_handler()
     host = ".".join(["a" * 63] * 3)  # 191-char dialable DNS name
@@ -1516,3 +1548,99 @@ def test_a_response_stays_within_the_byte_budget() -> None:
     assert len(reply) <= MAX_RESPONSE_BYTES
     relayed = decoded(reply)["count"]
     assert 1 <= relayed < registered
+
+
+# --- relay listener ownership (keyed like the routing record) ----------------
+
+
+def relay_listen_frame(group: str | None = "home", token: str | None = None) -> dict:
+    frame: dict = {
+        "protocol_version": "rdv/1",
+        "type": "relay_listen",
+        "cid": CID,
+        "bucket": "shared",
+    }
+    if group is not None:
+        frame["group"] = group
+    if token is not None:
+        frame["bucket_token"] = token
+    return frame
+
+
+def test_relay_listen_under_another_group_cannot_take_over_a_cid() -> None:
+    """Regression: a foreign source naming an unregistered group was accepted."""
+    from hsync_rendezvous.core.relay import RelayHandoff
+
+    h = make_handler()
+    send(h, register_frame(group="home"), peer_ip="198.51.100.7", peer_port=1)
+    for group in ("home", "other", None):
+        reply = h.handle(
+            json.dumps(relay_listen_frame(group=group)), peer_ip="203.0.113.9", peer_port=2
+        )
+        assert not isinstance(reply, RelayHandoff)
+        assert reply is None
+    assert h.stats.drops["foreign_source"] == 3
+
+
+def test_relay_listen_needs_a_live_record_its_sender_owns() -> None:
+    from hsync_rendezvous.core.relay import RelayHandoff
+
+    h = make_handler()
+    with frozen_clock(1_000.0):
+        # No record at all: nothing to listen for.
+        assert send(h, relay_listen_frame(), peer_ip="198.51.100.7", peer_port=1) is None
+        send(h, register_frame(), peer_ip="198.51.100.7", peer_port=1)
+        owner = h.handle(json.dumps(relay_listen_frame()), peer_ip="198.51.100.7", peer_port=1)
+        assert isinstance(owner, RelayHandoff)
+    with frozen_clock(1_070.0):
+        # Ownership follows liveness: an expired record opens no listener.
+        assert send(h, relay_listen_frame(), peer_ip="198.51.100.7", peer_port=1) is None
+
+
+def test_relay_listen_on_a_protected_bucket_accepts_a_token_holder() -> None:
+    """A token authenticates bucket membership from any source, like register."""
+    from hsync_rendezvous.core.relay import RelayHandoff
+
+    h = make_handler(protected=("shared",))
+    token = derive_bucket_token(b"kshared", "shared", NODE_FP)
+    send(h, register_frame(token=token), peer_ip="198.51.100.7", peer_port=1)
+    reply = h.handle(
+        json.dumps(relay_listen_frame(token=token)), peer_ip="203.0.113.9", peer_port=2
+    )
+    assert isinstance(reply, RelayHandoff)
+
+
+# --- adv_mac: relayed verbatim, shape-checked, never interpreted -------------
+
+ADV_MAC = "248d9b3abc090027df1411066bb5e87285ed70f6c113ab1a40a06bfead9a4cb0"
+
+
+def test_adv_mac_is_relayed_verbatim_to_queriers() -> None:
+    h = make_handler()
+    send(h, register_frame(adv_mac=ADV_MAC), peer_ip="198.51.100.7", peer_port=1)
+    send(h, register_frame(cid=CID2), peer_ip="198.51.100.8", peer_port=1)
+    response = decoded(send(h, query_frame(), peer_ip="10.0.0.1", peer_port=1))
+    relayed = {peer["cid"]: peer for peer in response["peers"]}
+    assert relayed[CID]["adv_mac"] == ADV_MAC
+    assert relayed[CID2]["adv_mac"] is None  # absent: relayed as null
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [ADV_MAC.upper(), ADV_MAC[:-1], ADV_MAC + "0", "g" * 64, 7],
+)
+def test_a_malformed_adv_mac_invalidates_the_register(bad: object) -> None:
+    h = make_handler()
+    assert send(h, register_frame(adv_mac=bad), peer_ip="198.51.100.7", peer_port=1) is None
+    assert h.routing.count(bucket="shared") == 0
+    assert h.stats.drops["invalid_frame"] == 1
+
+
+def test_refresh_cannot_change_the_adv_mac() -> None:
+    h = make_handler()
+    send(h, register_frame(adv_mac=ADV_MAC), peer_ip="198.51.100.7", peer_port=1)
+    forged = refresh_frame()
+    forged["adv_mac"] = "0" * 64
+    assert send(h, forged, peer_ip="198.51.100.7", peer_port=1) is None  # extra field
+    record = h.routing.get(CID, "shared", "home")
+    assert record is not None and record.adv_mac == ADV_MAC

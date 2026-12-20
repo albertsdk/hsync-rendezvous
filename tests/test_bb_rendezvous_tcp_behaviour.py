@@ -17,9 +17,9 @@ from pathlib import Path
 import pytest
 from harness import (
     RdvTcpClient,
-    derive_bucket_token,
     exhaust_query_budget,
     free_tcp_port,
+    node_bucket_token,
     query_frame,
     random_cid,
     refresh_frame,
@@ -89,7 +89,7 @@ async def test_tcp_protected_bucket_requires_the_token(
 ) -> None:
     # Given: a node with a protected bucket
     handle = rendezvous_factory(protected=[bucket], keys={bucket: group_key})
-    token = derive_bucket_token(group_key.encode("utf-8"), bucket)
+    token = await node_bucket_token(handle.port, group_key.encode("utf-8"), bucket)
     client = RdvTcpClient(handle.port)
     # When/Then: an anonymous query and register are uniformly refused
     assert (await client.exchange(query_frame(bucket)))["error"] == "token_required"
@@ -111,7 +111,7 @@ async def test_tcp_private_node_gates_every_bucket(
 ) -> None:
     # Given: a private node with one provisioned bucket
     handle = rendezvous_factory(private=True, keys={bucket: group_key})
-    token = derive_bucket_token(group_key.encode("utf-8"), bucket)
+    token = await node_bucket_token(handle.port, group_key.encode("utf-8"), bucket)
     client = RdvTcpClient(handle.port)
     # When/Then: an anonymous query is refused exactly like a wrong token
     assert (await client.exchange(query_frame(bucket)))["error"] == "token_required"

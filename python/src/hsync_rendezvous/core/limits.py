@@ -4,15 +4,23 @@ The directional bounds (frame, stream window, per-connection sessions, per-IP
 admission) are the node's own anti-amplification and memory policy; keeping them
 in one module lets the two transports and the shared session loop agree on the
 same numbers without importing each other. ``hsync_common.protocol.rendezvous``
-owns the wire SSOT (ALPN, idle timeout); this module owns the node's local
-bounds.
+owns the wire contract (frame models, ALPN, idle timeout); this module owns the
+node's local bounds.
 """
 
 from __future__ import annotations
 
 # Ingress bound for one rdv/1 frame (a register carries at most 16 endpoints).
-# What the node *emits* is bounded separately by protocol.MAX_RESPONSE_BYTES.
+# What the node *emits* is bounded separately by MAX_RESPONSE_BYTES.
 MAX_FRAME_BYTES = 8192
+
+# Egress bounds of one ``response``: at most MAX_RELAY_ENDPOINTS endpoints per
+# relayed peer, and the peer fragments within MAX_RESPONSE_BYTES. They bound what
+# an unauthenticated registrant can make the node emit: a 16-endpoint, 50-peer
+# maximum would turn an 81-byte query into a ~260 KiB reply, i.e. a
+# self-amplifying reflection surface (and a frame far above the ingress bound).
+MAX_RELAY_ENDPOINTS = 4
+MAX_RESPONSE_BYTES = 32 * 1024
 
 # QUIC flow-control bounds: a request frame is at most MAX_FRAME_BYTES and the
 # client only pipelines a few per stream, so the per-stream receive window bounds
@@ -51,6 +59,17 @@ MAX_RELAY_STREAMS_PER_CONNECTION = 32
 # capped relayed throughput well under the per-stream allowance.
 MAX_DATA_BYTES = MAX_RELAY_STREAMS_PER_CONNECTION * MAX_STREAM_DATA_BYTES
 
+# Read deadlines of the rdv/1 request phase (both transports, and the relay
+# listener's control line). The idle timer restarts on every received byte, so
+# alone it never ends a session that trickles: FRAME_READ_TIMEOUT bounds one
+# frame from its first byte to its newline, and SESSION_TIMEOUT bounds the whole
+# NDJSON phase of a session (reads and the response writes, which a peer that
+# never reads would otherwise stall in drain()). A client exchanges one frame
+# per session and a relay session leaves this phase at its hand-off, so neither
+# bound is reached by a legitimate peer.
+FRAME_READ_TIMEOUT = 10.0
+SESSION_TIMEOUT = 60.0
+
 # One TLS/TCP connection = one rdv/1 session. Bounded handshake so a stalled TLS
 # handshake (slow-loris, a dead client) cannot pin the guard's active slot
 # indefinitely. QUIC bounds the same hazard through aioquic's own handshake
@@ -75,6 +94,7 @@ STUN_MAX_REQUEST_BYTES = 64
 
 __all__ = [
     "CONNECTION_ACTIVE_MAX_PER_IP",
+    "FRAME_READ_TIMEOUT",
     "HANDSHAKE_BURST_PER_IP",
     "HANDSHAKE_RATE_PER_SECOND",
     "MAX_DATA_BYTES",
@@ -82,6 +102,7 @@ __all__ = [
     "MAX_RELAY_STREAMS_PER_CONNECTION",
     "MAX_SESSIONS_PER_CONNECTION",
     "MAX_STREAM_DATA_BYTES",
+    "SESSION_TIMEOUT",
     "STUN_BURST_PER_IP",
     "STUN_MAX_REQUEST_BYTES",
     "STUN_MAX_TRACKED_IPS",

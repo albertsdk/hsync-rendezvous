@@ -19,7 +19,9 @@ Requires:       systemd
 %description
 hsync-rendezvous is the Internet rendezvous node of the HSYNC sync network. It
 tells P2P clients which peers are currently online, speaking the rdv/1
-protocol over QUIC/UDP 443 (TLS 1.3, RETRY + address validation).
+protocol over QUIC/UDP and TLS/TCP on port 443 (TLS 1.3, RETRY + address
+validation). Peers that cannot reach each other directly can relay their
+end-to-end encrypted traffic through the node, which never reads it.
 
 Everything lives in RAM with a 60-second TTL: no persistence, no logs, no PII
 on disk.

@@ -101,9 +101,11 @@ replaced by another:
   `register_pair`, `relay_connect_pair`, `relay_listen_pair`, `bad_token_ip`
   (failed-token attempts) or `parse_ip` (malformed frames).
 * `reason` (drops) is one of `invalid_frame`, `oversized_frame`,
+  `session_timeout` (a session's request phase reached its absolute deadline),
   `pre_parse_gate` (the malformed-frame budget is exhausted, so the source's
   frames are dropped before validation), `foreign_source` (a source tried to
-  touch a record it does not own) or `relay_attach_refused`.
+  touch a record it does not own, or to open a relay listener without owning a
+  live registration) or `relay_attach_refused`.
 
 A refusal is visible to the client; a drop is silent by design (there is no
 oracle to hand out). `limit_hits` is the only series that tells you **which**
