@@ -34,12 +34,14 @@ them:
 ## Documentation
 
 * **Before exploring or changing code**, read `llm-wiki/README.md` and the pages
-  it points to; follow their `path/to/file::symbol` references.
-* A change to behavior, contracts, configuration, or procedures updates
-  `llm-wiki/` **and** `docs/` in the same task; removed features lose their docs.
-* In `llm-wiki/`, reference code as `path/to/file::symbol` (never line numbers)
-  and point to owning symbols instead of copying values. Every reference must
-  resolve before you finish.
+  it points to; follow their `path/to/file::symbol` references. The wiki is a
+  map: the code is the source of truth.
+* A user-visible change (behaviour, commands, options, configuration, defaults,
+  procedures) updates `docs/` in the same task; removed features lose their docs.
+* Update `llm-wiki/` only when the change alters what it records: module layout,
+  entry points, invariants, cross-repo contracts or decisions. Reference code as
+  `path/to/file::symbol` (never line numbers) instead of copying values;
+  `python ../hsync-common/scripts/dev/check_doc_links.py .` must pass.
 
 ## 🗂️ Repository Layout & Git Rules
 
@@ -114,13 +116,14 @@ them:
   dropped — never reinterpreted, never partially applied.
 
 * **Protected buckets**
-  Tokens are derived as `HMAC-SHA256(key, "rdv/1" || bucket)[:32]` hex and
-  compared in constant time; refusals are uniform (`token_required`) and never
+  Tokens are derived as `HMAC-SHA256(key, "rdv/1-token" || node_fp || bucket)`
+  hex (`hsync-common/hsync_common/protocol/rdv_tokens.py`) and compared in
+  constant time; refusals are uniform (`token_required`) and never
   reveal whether a bucket exists. Group keys enter the process **only** through
   `--keys-fd` / `HSYNC_RENDEZVOUS_KEYS_FD` (a file descriptor, never a path inside
   the sandbox) and are read once at startup. Rate limits are in-memory sliding
-  windows; `HSYNC_RENDEZVOUS_NO_RATE_LIMIT` is a test/benchmark seam that must
-  never be documented as a production option.
+  windows; `--no-rate-limit` is a CLI-only test/benchmark seam (no environment
+  variable can enable it) that must never be documented as a production option.
 
 * **Packaging — synchronous updates are mandatory**
   Any change to CLI flags, environment variables (`HSYNC_RENDEZVOUS_*`), option
