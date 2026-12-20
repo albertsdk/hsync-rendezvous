@@ -9,6 +9,7 @@ them:
 | --- | --- |
 | [`agents/quality-gate.md`](agents/quality-gate.md) | Before writing or reviewing code: full quality gate, coding standards, test rules |
 | [`agents/docs.md`](agents/docs.md) | Before writing `docs/` or `llm-wiki/` pages: structure, style, drift prevention |
+| [`agents/build.md`](agents/build.md) | Before changing `compile.sh` or build targets: the option surface shared by every HSYNC repo |
 
 ## Git and commits
 
