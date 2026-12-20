@@ -154,7 +154,7 @@ class RequestRateLimits:
     def __init__(self, *, max_keys: int, enforce: bool = True) -> None:
         self.enforce = enforce
 
-        def limiter(burst: float, limit: float, window: float) -> TokenBucketLimiter:
+        def limiter(burst: int, limit: float, window: float) -> TokenBucketLimiter:
             return TokenBucketLimiter(burst, limit, window, max_keys=max_keys)
 
         self.ops_ip = limiter(OP_IP_BURST, OP_IP_RATE_PER_SECOND, 1.0)
