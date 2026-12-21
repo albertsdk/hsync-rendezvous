@@ -76,6 +76,7 @@ from hsync_rendezvous.lifecycle import (
     write_ready_file as _write_ready_file,
 )
 from hsync_rendezvous.metrics import MetricsEndpoint, MetricsServer
+from hsync_rendezvous.privileges import give_to_directory_owner
 from hsync_rendezvous.secret_sources import load_keys, read_metrics_token
 from hsync_rendezvous.server import (
     ConnectionGuard,
@@ -333,7 +334,7 @@ def run(
         "--listen-host",
         metavar="HOST[:PORT]",
         help=(
-            "Address to bind the QUIC/UDP listener to, optionally with a port "
+            "Address to bind the QUIC/UDP and TLS/TCP listeners to, optionally with a port "
             "(HOST[:PORT], e.g. 0.0.0.0:443 or [::1]:443). Default: 0.0.0.0."
         ),
     ),
@@ -343,9 +344,9 @@ def run(
         min=1,
         max=65535,
         help=(
-            f"UDP port to listen on (default {RDV_DEFAULT_PORT} for QUIC/HTTP3). "
+            f"Port to listen on, for QUIC/UDP and TLS/TCP (default {RDV_DEFAULT_PORT}). "
             "Mutually exclusive with a port in --listen-host HOST:PORT. "
-            "Use --listen-ports to listen on several UDP ports at once "
+            "Use --listen-ports to listen on several ports at once "
             "(client-egress fallback). "
             "Ports below 1024 need root or CAP_NET_BIND_SERVICE."
         ),
@@ -355,7 +356,7 @@ def run(
         "--listen-ports",
         metavar="P1,P2,...",
         help=(
-            "Comma-separated UDP ports to listen on (multi-port; one process, one "
+            "Comma-separated ports to listen on, for both transports (multi-port; one process, one "
             "routing table, so a peer on one port is visible to queries on another). "
             "Mutually exclusive with --listen-port and a port in --listen-host "
             "HOST:PORT. "
@@ -402,7 +403,7 @@ def run(
     upnp: bool = typer.Option(
         False,
         "--upnp",
-        help="Map every bound QUIC/UDP port with UPnP (opt-in; off by default).",
+        help="Map every bound port with UPnP, for each enabled transport (opt-in; off by default).",
     ),
     relay: bool = typer.Option(
         True,
@@ -741,11 +742,12 @@ def identity_rotate(
     path = identity or default_identity_path()
     try:
         rotate_identity(path, host="0.0.0.0", public_hosts=public_host)
+        give_to_directory_owner(Path(path).resolve())
         # Re-read what was written: load_identity() refuses a key that does not
         # match its certificate, so a half-completed rotation fails here instead
         # of being announced with a fingerprint the node cannot serve.
         node = load_identity(path)
-    except IdentityError as exc:
+    except (IdentityError, OSError) as exc:
         _config_error(exc)
     typer.echo(f"sha256:{node.fingerprint}")
     typer.echo(

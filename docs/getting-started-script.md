@@ -1,34 +1,31 @@
 # Getting Started — Method 1: Installer script
 
 The `install.sh` installer is the recommended way to get a rendezvous running: it
-downloads the released container image, persists the TLS identity in a plain
-host directory, and starts the node with Docker Compose.
+downloads the released container image, persists the TLS identity in a host
+directory, and starts the node with Docker Compose.
 
 ## Prerequisites
 
 - <img src="assets/os/linux.svg" alt="Linux" width="16" height="16"> <img src="assets/os/apple.svg" alt="macOS" width="16" height="16"> Linux or macOS with Docker Engine or Docker Desktop running
 - Docker Compose v2 (`docker compose version`)
-- `cosign` on `PATH` — the installer verifies the container image's Sigstore
-  signature before starting it. When it is missing, the installer prints the
-  install command for your platform and stops before writing any file; see
+- `cosign` on `PATH` — the installer verifies the image's Sigstore signature
+  before starting it. If it is missing, the installer prints the install
+  command and stops before writing any file; see
   [Install cosign](#install-cosign). `--no-verify` skips the check.
-- A port reachable from the Internet (443 by default) over UDP and/or TCP — QUIC uses UDP, TLS/TCP uses TCP
+- A port reachable from the Internet (443 by default) over UDP and/or TCP
 
-Docker must already be installed. If it is missing — or the Compose v2 plugin is
-missing, or the daemon is not running — the installer stops before writing anything
-and prints the install commands for your platform together with the official Docker
-docs. It never installs Docker and never invokes `sudo`; it only prints the commands
-for you to run. See the [FAQ](faq.md#why-does-the-installer-stop-with-required-command-not-found-docker).
+If Docker, the Compose v2 plugin or the daemon is missing, the installer stops
+before writing anything and prints the install commands for you to run (it
+never installs Docker and never invokes `sudo`). See the
+[FAQ](faq.md#why-does-the-installer-stop-with-required-command-not-found-docker).
 
 ### Docker installed as a snap
 
-The snap-packaged `docker` is confined: its `home` interface denies hidden paths
-under `$HOME`, so it cannot read `.env` in the default install directory
-`~/.local/share/hsync-rendezvous`. When it detects a snap `docker` and an install
-directory under a hidden path, the installer falls back to a non-hidden default
-(`$HOME/hsync-rendezvous`) automatically. If you passed `--install-dir` explicitly,
-it stops before writing anything and tells you to re-run with a non-hidden
-directory:
+The snap-packaged `docker` cannot read hidden paths under `$HOME`, such as the
+default install directory `~/.local/share/hsync-rendezvous`. With a snap
+`docker`, the installer falls back to `$HOME/hsync-rendezvous` automatically. If
+you passed `--install-dir` explicitly under a hidden path, it stops before
+writing anything and asks you to re-run with a non-hidden directory:
 
 ```bash
 curl -fsSL https://github.com/albertsdk/hsync-rendezvous/releases/latest/download/install.sh \
@@ -46,9 +43,8 @@ the snap avoids the constraint entirely.
 curl -fsSL https://github.com/albertsdk/hsync-rendezvous/releases/latest/download/install.sh | bash
 ```
 
-This downloads and runs the installer in one step. The host port `443` is
-mapped to the container on both UDP and TCP; the node's persistent TLS identity lives in
-`~/.local/share/hsync-rendezvous/hsync-data`.
+The host port `443` is mapped to the container on both UDP and TCP; the TLS
+identity lives in `~/.local/share/hsync-rendezvous/hsync-data`.
 
 ### Verified install (checksum)
 
@@ -67,13 +63,11 @@ matching line in `SHA256SUMS`.
 
 ### Verify the container image
 
-Before starting the node, the installer verifies the released image's
-**Sigstore (cosign) signature** — keyless, signed by the release workflow — and
-refuses to start an image whose signature does not match. The check runs before
-any file is written, so a missing `cosign` leaves no partial installation
-behind. To pin an exact image instead of a mutable tag, pass the digest the
-release was signed at, quoted — the validator expects exactly 64 lowercase hex
-characters:
+Before starting the node, the installer verifies the image's **Sigstore
+(cosign) signature** (keyless, signed by the release workflow) and refuses an
+image whose signature does not match. The check runs before any file is
+written. To pin an exact image instead of a mutable tag, pass the release
+digest, quoted — exactly 64 lowercase hex characters:
 
 ```bash
 ./install.sh --image-digest "sha256:DIGEST_HEX64"
@@ -84,8 +78,8 @@ characters:
 Releases are signed with the **cosign v3** bundle format: use the latest
 `cosign`, because a v2 binary reports that the image carries no signature.
 
-The official prebuilt binary works on any Linux distribution. The asset name
-ends with the CPU: `amd64` on x86-64, `arm64` on ARM64, `arm` on 32-bit ARM.
+The official binary works on any Linux distribution. The asset name ends with
+the CPU: `amd64` on x86-64, `arm64` on ARM64, `arm` on 32-bit ARM.
 
 ```bash
 curl -fsSLo /tmp/cosign \
@@ -113,8 +107,8 @@ brew install cosign
 #### Skip the verification
 
 If you cannot install `cosign`, `--no-verify` skips the check (the image is then
-trusted on the registry reference alone). With the one-line install the option
-goes after `bash -s --`:
+trusted on the registry reference alone). With the one-line install, put it
+after `bash -s --`:
 
 ```bash
 curl -fsSL https://github.com/albertsdk/hsync-rendezvous/releases/latest/download/install.sh \
@@ -129,23 +123,23 @@ With a downloaded copy of the script, pass the flag directly:
 
 ### Choose the host port
 
-Clients connect to the host port (`443`) over QUIC/UDP or TLS/TCP; the container maps it to an
-unprivileged internal port. To use another public port, for example `8443`:
+Clients connect to host port `443` over QUIC/UDP or TLS/TCP. To use another
+public port, for example `8443`:
 
 ```bash
 ./install.sh --public-port 8443
 ```
 
-The installer maps a **single** host port on both transports. To also serve a second port
-(e.g. 53) for clients whose network blocks 443 on one transport, use the manual Compose
-override in the [Docker guide](getting-started-docker.md#serve-a-second-port-optional).
+The installer maps a **single** host port. To also serve a second port (e.g.
+53), use the Compose override in the
+[Docker guide](getting-started-docker.md#serve-a-second-port-optional).
 
 ### Private node (authenticated rendezvous)
 
-A **private** node requires a valid `bucket_token` on every frame. Provision the
+A **private** node requires a valid `bucket_token` on every frame. Provision a
 group keys file with one `bucket=<hex-group-key>` line per protected bucket
-(mint a key per bucket with `openssl rand -hex 32`; an **empty** file means open
-mode, while `--private` with an empty file is a configuration error):
+(mint each key with `openssl rand -hex 32`; an **empty** file means open mode,
+while `--private` with an empty file is a configuration error):
 
 ```text
 # /secure/path/group-keys — one line per protected bucket
@@ -157,24 +151,21 @@ home=63379453eeb327abf615e2e89aa3921fb4c20edf11a12a260058ed299dc153cb
 ./install.sh --private --keys-file /secure/path/group-keys
 ```
 
-`--private` is the one-switch equivalent of declaring every bucket provisioned
-in the keys file with `--protected-bucket` (it additionally gates `leave` and
-refuses to start with an empty keys file) — see
+What `--private` changes is in
 [usage.md → Private node](usage.md#private-node-authenticated-rendezvous).
 
 The installer refuses `--private` without `--keys-file`, and a keys file with no
-`bucket=<key>` line, **before writing anything**: such a node exits with code 2 on
-every boot. On an existing installation the two flags are applied to the
-generated `.env`, while a plain re-run (image update) keeps whatever gating is
-already configured.
+`bucket=<key>` line, **before writing anything** (such a node would exit with
+code 2 on every boot). On an existing installation the two flags are applied to
+the generated `.env`; a plain re-run (image update) keeps the gating already
+configured.
 
-The full format, the client-side token derivation and the key-rotation procedure
-are in [usage.md → Group keys](usage.md#group-keys---keys-fd----keys-file).
+The full format, token derivation and key rotation are in
+[usage.md → Group keys](usage.md#group-keys---keys-fd----keys-file).
 
 ## Verify the node is running
 
-The installer waits for the node to write its readiness PID. Check the logs and
-the certificate fingerprint clients pin:
+Check the logs and the certificate fingerprint clients pin:
 
 ```bash
 # use your --install-dir instead if you passed one (the snap fallback may have
@@ -196,9 +187,9 @@ docker compose up -d
 ```
 
 `docker compose down` does not delete the identity directory. To update, run the
-installer again with the same directory: it updates the pinned image version
-while preserving the TLS identity (so the fingerprint clients pinned stays the
-same) and the protected-bucket/private settings already in `.env`.
+installer again with the same directory: it updates the image version and keeps
+the TLS identity (so the pinned fingerprint stays valid) and the
+protected-bucket/private settings in `.env`.
 
 ```bash
 ./install.sh

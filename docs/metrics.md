@@ -1,33 +1,31 @@
 # Metrics — reference
 
-The node publishes **aggregate counters only**. No metric ever carries a CID, a
-bucket, an IP address or a port: the rendezvous is no-log, so these numbers are
-the only operational data it exposes. They are integers in RAM, updated where the
-event happens, and nothing is persisted — a restart resets them (long-term
-history belongs to your monitoring system).
+The node publishes **aggregate counters only**. No metric carries a CID, a
+bucket, an IP address or a port: the node is no-log, so these numbers are the
+only operational data it exposes. They live in RAM and a restart resets them
+(keep long-term history in your monitoring system).
 
-Three sinks report the same numbers. Enabling them, minting the bearer token and
-wiring a scrape is the operating procedure in
-[operations.md → Measure the node](operations.md#measure-the-node); this page is
-the reference for what the numbers mean.
+Three sinks report the same numbers. Enabling them, minting the token and
+wiring a scrape is in
+[operations.md → Measure the node](operations.md#measure-the-node); this page
+is the reference for what the numbers mean.
 
 | Sink | Contract |
 |---|---|
-| `systemctl status` | always on under systemd; the `STATUS=` line carries a one-line live summary |
+| `systemctl status` | always on under systemd; the `STATUS=` line is a one-line live summary |
 | Prometheus text file | the whole exposition, replaced atomically on the interval you set |
 | HTTP `/metrics` | loopback only, `GET`/`HEAD` on `/metrics`, `Authorization: Bearer TOKEN`; Prometheus text format |
 
 The endpoint is loopback-only **and** bearer-authenticated: loopback is not an
-authorisation boundary (every local user, a proxy or an SSH tunnel can reach it),
-so the token is mandatory and is never logged or echoed. Every request is
-answered with a closed status (`ok`, `unauthorized`, `not_found`,
-`method_not_allowed`, `rate_limited`, `unavailable`).
+authorisation boundary (any local user, proxy or SSH tunnel can reach it), so
+the token is mandatory and is never logged. Requests are answered with one of
+`ok`, `unauthorized`, `not_found`, `method_not_allowed`, `rate_limited`,
+`unavailable`.
 
 ## Metric families
 
-Every label set is **closed**: an unknown value cannot create a series, and every
-value of a closed set is always exposed — a dashboard never loses a series
-because it has not been hit yet on this process.
+Every label set is **closed**: no input can create a new series, and every value
+is always exposed, even at `0`.
 
 ### Identity and uptime
 
@@ -46,8 +44,7 @@ because it has not been hit yet on this process.
 | `hsync_rendezvous_peers_updates_total` | counter | Accepted `register`/`refresh` writes |
 | `hsync_rendezvous_peers_expired_total` | counter | Records dropped by the TTL sweep |
 
-`peers_current` counts records that are not swept yet, so it can include entries
-up to one prune interval past their TTL.
+`peers_current` can include entries up to one prune interval past their TTL.
 
 ### Connections (the transport)
 
@@ -58,14 +55,13 @@ up to one prune interval past their TTL.
 | `hsync_rendezvous_connections_peak_timestamp_seconds` | gauge | `transport` | When that peak was reached |
 | `hsync_rendezvous_connections_total` | counter | `transport` | Connections admitted since start |
 
-`transport` is `quic` or `tcp`; both series are always exposed, so a node serving
-only one transport still reports `0` for the other.
+`transport` is `quic` or `tcp`; a node serving one transport reports `0` for the
+other.
 
 **Peers and connections are different populations.** A client opens one
 connection per exchange (`register`, `refresh`, `query`) and lets it idle out
-after 30 s, so `connections` measures handshake concurrency and churn, not the
-number of clients: reading it as "clients connected" would be wrong by an order
-of magnitude. Use `peers_current` for the population.
+after 30 s, so `connections` measures handshake concurrency, not clients. Use
+`peers_current` for the population.
 
 ### Relay (opaque byte forwarding)
 
@@ -81,8 +77,7 @@ A node started with `--no-relay` keeps all of these at `0`.
 
 ### Refusals, rate limits and drops
 
-These three families answer three different questions, and no one of them can be
-replaced by another:
+These three families answer different questions:
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
@@ -107,10 +102,9 @@ replaced by another:
   touch a record it does not own, or to open a relay listener without owning a
   live registration) or `relay_attach_refused`.
 
-A refusal is visible to the client; a drop is silent by design (there is no
-oracle to hand out). `limit_hits` is the only series that tells you **which**
-budget produced a `rate_limited`, which is what you need to tell a limit that is
-clipping legitimate clients from a source that is misbehaving.
+A refusal is visible to the client; a drop is silent by design. `limit_hits` is
+the only series that tells you **which** budget produced a `rate_limited`, so
+you can tell a limit clipping legitimate clients from a misbehaving source.
 
 ### The exposition endpoint itself
 
@@ -121,9 +115,9 @@ clipping legitimate clients from a source that is misbehaving.
 
 ## Capacity planning
 
-The node sizes its own memory ceilings (routing table, limiter key maps,
-connections and relay sessions) from the RAM and CPU it can see, and answers
-`overloaded` when a ceiling is reached. The useful signals are therefore:
+The node sizes its memory ceilings (routing table, limiter maps, connections,
+relay sessions) from the RAM and CPU it can see, and answers `overloaded` when
+one is reached. The useful signals:
 
 | Question | Metric |
 |---|---|
@@ -134,14 +128,13 @@ connections and relay sessions) from the RAM and CPU it can see, and answers
 | Is churn (TTL expiry) driving the population? | `rate(peers_expired_total[5m])` |
 | Is the relay paying for itself? | `relay_sessions_total`, `relay_bytes_total` |
 
-`rate_limited` refusals do not grow with the client population when the node is
-sized correctly: the per-source budgets admit the fastest cadence a client may
-configure, several clients per bucket and a whole address sharing one public IP.
-A rising `limit_hits_total{limiter="query_ip"}` or `{limiter="register_pair"}`
-means a single source is asking for more than its share — usually a
-misconfigured client cadence, not the node. A rising
-`refusals_total{reason="overloaded"}` means the **node**, not the source, needs
-more memory or more nodes.
+The per-source budgets admit the fastest client cadence, several clients per
+bucket and a whole address behind one public IP, so `rate_limited` refusals
+should not grow with the population. A rising `limit_hits_total{limiter="query_ip"}`
+or `{limiter="register_pair"}` means one source asks for more than its share,
+usually a misconfigured client cadence. A rising
+`refusals_total{reason="overloaded"}` means the **node** needs more memory or
+more nodes.
 
 ## Queries and alerts
 
@@ -165,8 +158,8 @@ sum by (limiter) (rate(hsync_rendezvous_limit_hits_total[5m]))
 sum by (reason) (rate(hsync_rendezvous_drops_total[5m]))
 ```
 
-Two alerts cover the operational floor: capacity backpressure, and a node that
-stopped answering `/metrics`.
+Two alerts cover the basics: capacity backpressure, and a node that stopped
+answering `/metrics`.
 
 ```yaml
 groups:
@@ -185,13 +178,10 @@ groups:
 
 ## Guarantees
 
-* **Fixed cardinality.** Every label is a closed set, so the exposition cannot
-  grow with caller input and a scrape stays cheap.
-* **No peer data.** No CID, bucket, source address or port is ever a metric or a
-  label. These aggregates are the only numbers the node exposes.
-* **RAM only.** Nothing here is written unless you point `--stats-file` at a
-  path, and that file holds exactly this exposition.
-* **Event-exact peaks.** A peak is observed when a connection is admitted or a
-  record changes, never sampled: a concurrency spike is shorter than any sane
-  sampling interval. A peak never decreases and covers the lifetime of the
-  process, so a restart resets it.
+* **Fixed cardinality.** Every label is a closed set, so a scrape stays cheap.
+* **No peer data.** No CID, bucket, source address or port is ever a metric or
+  a label.
+* **RAM only.** Nothing is written unless you point `--stats-file` at a path,
+  and that file holds exactly this exposition.
+* **Event-exact peaks.** A peak is recorded when a connection is admitted or a
+  record changes, never sampled. It never decreases and a restart resets it.

@@ -52,7 +52,8 @@ Print the persisted identity fingerprint (or its certificate PEM with
 Regenerate the persisted identity and print the new fingerprint. Existing DNS/IP
 SANs are preserved; repeat
 .B \-\-public\-host
-only for new names.
+only for new names. Run as root, it hands the new file to the owner of the
+identity's directory, so the service keeps read access.
 .SH OPTIONS
 .TP
 .BI run\ \fR--listen-host\fP= HOST [\fI:PORT\fP]
@@ -102,6 +103,13 @@ its own
 option. Env form:
 .BR HSYNC_RENDEZVOUS_TCP .
 Disabling both transports is a configuration error (exit 2).
+.TP
+.B run\ \fR--stun\fP / \fR--no-stun\fP
+Answer STUN binding requests on the QUIC/UDP port (on by default;
+.B \-\-no\-stun
+turns the responder off) so peers learn their public UDP endpoint for the direct
+data plane. Env form:
+.BR HSYNC_RENDEZVOUS_STUN .
 .TP
 .BI run\ \fR--identity\fP= PATH
 Path of the persistent TLS identity (key+cert), created on first run and reused
@@ -210,6 +218,7 @@ cap; the byte rate stays the primary bound). Env form:
 Aggregate relay throughput cap in KiB/s (default 8192; 0 = unlimited). Excess
 traffic is throttled by backpressure, never dropped. Env form:
 .BR HSYNC_RENDEZVOUS_RELAY_BANDWIDTH .
+.TP
 .BI run\ \fR--ttl\fP= SECONDS
 Record TTL in seconds (1\-3600). Default: 60 (peers refresh every 30 s).
 .TP
@@ -229,7 +238,7 @@ persisted by the log the service manager keeps. Env form:
 .BI run\ \fR--ready-file\fP= PATH
 Write the process PID to
 .I PATH
-once the QUIC listener is bound, and remove it on graceful shutdown (contains
+once a listener is bound, and remove it on graceful shutdown (contains
 no peer data). A path that cannot be written (missing directory, permissions, an
 existing stale file) fails fast with exit code 4 and an actionable message. Env
 form:
@@ -279,6 +288,30 @@ cannot silently unthrottle a public node.
 .B \fR--version\fP
 Print the version and the protocol, then exit.
 .SH ENVIRONMENT
+.TP
+.B HSYNC_RENDEZVOUS_UDP
+Set to
+.I 0
+to disable the QUIC/UDP listener, or
+.I 1
+to force it on; same as
+.BR "run \-\-udp" .
+.TP
+.B HSYNC_RENDEZVOUS_TCP
+Set to
+.I 0
+to disable the TLS/TCP listener, or
+.I 1
+to force it on; same as
+.BR "run \-\-tcp" .
+.TP
+.B HSYNC_RENDEZVOUS_STUN
+Set to
+.I 0
+to disable the STUN responder, or
+.I 1
+to force it on; same as
+.BR "run \-\-stun" .
 .TP
 .B HSYNC_RENDEZVOUS_IDENTITY
 Path of the persistent TLS identity; same as
@@ -425,7 +458,7 @@ inside the unit's StateDirectory, so the sandboxed process may replace it.
 Hardened systemd unit (DynamicUser, ProtectSystem=strict, SystemCallFilter,
 StandardOutput=null, MemoryMax). It is a
 .B Type=notify
-unit with a watchdog: it is considered started only once every QUIC/UDP
+unit with a watchdog: it is considered started only once every requested
 listener is bound, and it is restarted when the event loop stops answering,
 not merely when the process dies. A graceful stop exits 0, so only a failure
 triggers a restart. Its
@@ -496,7 +529,8 @@ Configuration error (missing/duplicate group key, private node without a key,
 out-of-range value): the node refuses to start.
 .TP
 .B 3
-Listener bind failure: no enabled transport could bind any requested port
+Listener bind failure: no enabled transport could bind any requested port, or
+the loopback metrics endpoint could not bind
 (privileged port, already in use, or
 .B --listen-host
 is not a local address). A conflict on one transport only is skipped best-effort.
@@ -519,7 +553,7 @@ The endpoint answers
 (and HEAD) on the configured loopback port, requires
 .B Authorization: Bearer
 and returns
-.IR "text/plain; version=1.0.0; charset=utf-8" .
+.IR "text/plain; version=0.0.4; charset=utf-8" .
 A missing or wrong token gets a uniform 401, any other path 404, any other method
 405, a burst 429 and a concurrent request above the cap 503. The response carries
 no peer identity and its cardinality is fixed.

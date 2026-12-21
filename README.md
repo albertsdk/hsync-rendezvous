@@ -27,6 +27,8 @@ discovers peers over mDNS on a local network; a rendezvous node extends the same
 mode across the Internet. Think of it as an **address book, not a post office**:
 file data flows directly between peers, and only two peers that no direct path
 can reach fall back to relaying their encrypted traffic through the node.
+The client docs call it the *discovery server* (option `--rendezvous-server`);
+HSYNC Desktop calls it the *search server*.
 
 > [!NOTE]
 > **You do not need a rendezvous node** when all your devices are on one local
@@ -38,17 +40,16 @@ can reach fall back to relaying their encrypted traffic through the node.
 
 | | Feature | What it means for you |
 | --- | --- | --- |
-| 🧠 | **Stateless and no-log** | The routing table lives in RAM with a short TTL; no peer data (IPs, device IDs, timestamps) is ever written to disk. Stop the process and every trace of the network is gone. |
-| 🔒 | **A relay that cannot read** | When no direct path exists, the node forwards the peers' end-to-end TLS without terminating it: content, file names, and credentials stay invisible. Disable it with `--no-relay`, or cap its bandwidth. |
-| 🔑 | **Private nodes, no accounts** | `--private` authenticates every frame against a group key, or `--protected-bucket` gates only the buckets you name. Refusals never reveal whether a bucket exists. |
-| 🌐 | **Gets through firewalls** | QUIC/UDP and TLS/TCP on port 443, several ports at once (for example 443 and 53), built-in STUN, and optional UPnP. |
-| 📌 | **Verifiable identity** | The node keeps one stable TLS identity whose fingerprint clients pin, so a public node is verifiably yours. `--ephemeral` keeps it in memory instead. |
-| 📊 | **Observable without leaking** | Aggregate Prometheus metrics on a loopback, token-protected endpoint; the optional `--debug` log is the only output that can contain peer identity. No telemetry. |
-| 📜 | **One open protocol** | The [`rdv/1` specification](protocol-spec/rdv-1.md) is the single source of truth: every frame has a strict schema, and every implementation must be byte-identical on the wire. |
+| 🧠 | **Stateless and no-log** | The routing table lives in RAM with a short TTL; no peer data is written to disk. |
+| 🔒 | **A relay that cannot read** | When no direct path exists, the node forwards the peers' end-to-end TLS without terminating it. Disable it with `--no-relay`, or cap its bandwidth. |
+| 🔑 | **Private nodes, no accounts** | `--private` authenticates every frame against a group key; `--protected-bucket` gates only the buckets you name. |
+| 🌐 | **Gets through firewalls** | QUIC/UDP and TLS/TCP on port 443, several ports at once (for example 443 and 53), built-in STUN, optional UPnP. |
+| 📌 | **Verifiable identity** | One stable TLS identity whose fingerprint clients pin. `--ephemeral` keeps it in memory instead. |
+| 📊 | **Observable without leaking** | Aggregate Prometheus metrics on a loopback, token-protected endpoint. No telemetry. |
+| 📜 | **One open protocol** | The [`rdv/1` specification](protocol-spec/rdv-1.md) is the single source of truth. |
 
-**Status:** v1 (Python + aioquic) is complete and stable, and it is the
-implementation clients talk to today. A C port is planned as an additive v2 for
-higher handshake throughput (see the
+**Status:** v1 (Python) is complete and stable, and it is the implementation
+clients talk to today. A C port is planned as an additive v2 (see the
 [repository layout](CONTRIBUTING.md#repository-layout)).
 
 ## Getting started
@@ -62,8 +63,8 @@ higher handshake throughput (see the
 | Install with `pipx` or `uv` | [PyPI package](docs/getting-started-pypi.md) |
 | Run from a clone for development | [From source](docs/getting-started-source.md) |
 
-The [Getting Started](docs/getting-started.md) chooser compares the methods. Point
-clients at the node with `--rendezvous-server` (see the client
+The [Getting Started](docs/getting-started.md) chooser compares the methods.
+Point clients at the node with `--rendezvous-server` (see the client
 [p2p rendezvous guide](https://github.com/albertsdk/hsync-client/blob/main/docs/p2p-rendezvous.md)).
 
 ## Documentation
@@ -71,9 +72,10 @@ clients at the node with `--rendezvous-server` (see the client
 | Document | What it covers |
 | -------- | -------------- |
 | [Getting Started](docs/getting-started.md) | Choose an install method and run the node |
-| [Usage reference](docs/usage.md) | `run` options, environment variables, group keys, private nodes, privacy/security model, services, diagnostics |
-| [Metrics reference](docs/metrics.md) | Every aggregate the node exposes, its labels and meaning, capacity planning, PromQL queries and alert rules |
-| [Operations](docs/operations.md) | Supervision, watchdog, log bounds, metric sinks, identity backup/rotation, upgrades, reachability probe |
+| [Usage reference](docs/usage.md) | Options, environment variables, group keys, private nodes, privacy model, services |
+| [Metrics reference](docs/metrics.md) | Every metric, capacity planning, PromQL queries, alert rules |
+| [Operations](docs/operations.md) | Supervision, log bounds, metrics setup, identity backup/rotation, upgrades, probe |
+| [FAQ](docs/faq.md) | Fingerprint mismatches, transports, relay, installer errors |
 | [`rdv/1` specification](protocol-spec/rdv-1.md) | Wire protocol — the single source of truth |
 | [Benchmarks](bench/README.md) | L1–L5 measurement scope and methodology |
 | [Black-box suite](tests/README.md) | Language-neutral wire/CLI contract tests |
@@ -94,7 +96,6 @@ The other components of the HSYNC ecosystem:
 
 ## Security & Vulnerability Reporting
 
-The rendezvous sits at the Internet edge, so security reports are taken seriously.
 Please use GitHub's **Private Vulnerability Reporting** rather than a public issue:
 
 👉 **[Report a vulnerability](https://github.com/albertsdk/hsync-rendezvous/security/advisories/new)**
@@ -105,13 +106,11 @@ See our [Security Policy](SECURITY.md) for supported versions and hardening guid
 
 HSYNC started from a personal need: replicating a folder from a PC or an Android
 device to a NAS, mainly for backup. None of the tools I tried met all my
-requirements, so I built one, and used it to learn the languages, algorithms,
-and frameworks involved along the way. What began as a hobby has grown into a
-complete ecosystem under continuous development.
+requirements, so I built one. What began as a hobby has grown into a complete
+ecosystem.
 
 HSYNC is developed in spare time. Please keep that in mind when you open an
-issue or a pull request: we are all doing our best to build something useful
-together.
+issue or a pull request.
 
 ## License & disclaimer
 

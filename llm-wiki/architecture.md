@@ -84,7 +84,11 @@ Order matters; each step exists for a reason:
 - **Identity**: written atomically via a unique temp; loaded only if key matches
   cert; rotation preserves SANs, is explicit and never hot (restart required, the
   node has no reload path) (#54, #62, #66). Packaged units must pin `--identity`
-  under `StateDirectory` (a `DynamicUser` has no home) (#58).
+  under `StateDirectory` (a `DynamicUser` has no home) (#58). A root-run
+  `identity rotate` writes as root, then chowns the file to the owner of its
+  directory (a `DynamicUser` state dir sits under the 0700 `/var/lib/private`,
+  which the service uid cannot traverse from outside its namespace)
+  (`privileges.py::give_to_directory_owner`).
 
 ### Lifecycle and observability
 - **Exit codes**: 2 configuration, 3 listener bind failure, 4 unwritable ready file;

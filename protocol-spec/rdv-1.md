@@ -111,8 +111,8 @@ needs no inbound observation on a stream it initiated.
   (it is never sent by the node on the wire, so it cannot be learned from the
   protocol itself).
 - **Verify before frame (client obligation)**: a client MUST establish the
-  certificate fingerprint — via an explicit `--rendezvous-fingerprint` pin, the
-  opt-in `--rendezvous-tofu` store, or an SSH-style confirmation prompt (the
+  certificate fingerprint — via an explicit `--rendezvous-server-fingerprint` pin, the
+  opt-in `--rendezvous-server-tofu` store, or an SSH-style confirmation prompt (the
   client-side default) — **before** writing any frame. The
   `bucket_token` travels inside the frames and is bound to that certificate
   (§Auth), so trust is decided pre-write; a mismatch closes the connection with

@@ -42,7 +42,7 @@ Options:
   --version VERSION       Image version to install, or 'latest' to resolve the
                           latest stable release automatically (default: ${DEFAULT_VERSION})
   --install-dir PATH      Configuration directory
-  --public-port PORT      Host UDP port clients connect to (default: 443)
+  --public-port PORT      Host port (UDP and TCP) clients connect to (default: 443)
   --private               Run a private node: every frame requires a bucket token
                           (requires --keys-file with at least one key)
   --keys-file PATH        Group-keys file for protected buckets / private mode

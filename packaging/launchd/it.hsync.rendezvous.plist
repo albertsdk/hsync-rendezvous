@@ -4,7 +4,7 @@
 
 Install (system-wide daemon):
   sudo cp packaging/launchd/it.hsync.rendezvous.plist /Library/LaunchDaemons/
-  sudo launchctl rendezvous system /Library/LaunchDaemons/it.hsync.rendezvous.plist
+  sudo launchctl bootstrap system /Library/LaunchDaemons/it.hsync.rendezvous.plist
 
 Protected buckets are optional. The shell wrapper exposes
 /etc/hsync-rendezvous/group-keys as fd 3 (read once at startup via
