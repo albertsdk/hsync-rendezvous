@@ -2,29 +2,19 @@
 
 [[package]]
 name = "aioquic"
-version = "1.8.0"
+version = "1.10.0"
 description = "An implementation of QUIC and HTTP/3"
 optional = false
-python-versions = ">=3.11"
+python-versions = ">=3.10"
 groups = ["main"]
 files = [
-    {file = "aioquic-1.8.0-cp311-abi3-macosx_10_9_x86_64.whl", hash = "sha256:90d1a379ff0057a84863ba7d886af7f49eedfd1a14def5ba5a3ba719ab99c37f"},
-    {file = "aioquic-1.8.0-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:3da2c9609cd7299ee2965ff4b0df7a5d50ebe4eacd0cf50f8243686612c2d801"},
-    {file = "aioquic-1.8.0-cp311-abi3-manylinux1_i686.manylinux_2_28_i686.manylinux_2_5_i686.whl", hash = "sha256:d9de93041c7749f1a93dbc0367408572ed76d710566fd7d74241ce7f69388350"},
-    {file = "aioquic-1.8.0-cp311-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:a4b57b3235014074fd7316dae5f4ee08cf46fa9b9c7bdf8718c3f310aaff9155"},
-    {file = "aioquic-1.8.0-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:ac365806f09cba9127fe716f570219bf1fb7d733e847eef7535ade5c08aed721"},
-    {file = "aioquic-1.8.0-cp311-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:eb44d2276ad670e8608bc2f2a926afc8e06f62de87275afb56d7ed8aa8a4f298"},
-    {file = "aioquic-1.8.0-cp311-abi3-musllinux_1_2_i686.whl", hash = "sha256:78616046a99831c55ca3aac3405b6353e79a923c67a6e5b1dd134585cfcc8e66"},
-    {file = "aioquic-1.8.0-cp311-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:b2acf9f4b7214502792d3430a341907f872cedd25042430f2c4138f9b7092d87"},
-    {file = "aioquic-1.8.0-cp311-abi3-win32.whl", hash = "sha256:14c8f0e4d7a74ee6ba3ade9434601f21ab8d6f9948f602efddbfc082d2bbb385"},
-    {file = "aioquic-1.8.0-cp311-abi3-win_amd64.whl", hash = "sha256:6fd3cd612aa739be38ab15005e596087cfc0ecbbe935a0343dc82f8b60532669"},
-    {file = "aioquic-1.8.0-cp311-abi3-win_arm64.whl", hash = "sha256:12333f99f7493af4bc6b9af24f5ac45ae993a2780b9c469c38bdf4461189d5db"},
-    {file = "aioquic-1.8.0.tar.gz", hash = "sha256:a17bf2347cb9f92c5ccb93fd88be65550e47db2a76e086602b226259f814b111"},
+    {file = "aioquic-1.10.0-py3-none-any.whl", hash = "sha256:ac87b152ca88cc6570b626e7cd95457c0955cb446373882c5b0f49e0255d6202"},
+    {file = "aioquic-1.10.0.tar.gz", hash = "sha256:3a97a3e71662b101adb21f1c84ac7a26c007ebfd21e173e1ee4390c2509c570b"},
 ]
 
 [package.dependencies]
 certifi = "*"
-cryptography = ">=43.0.0"
+cryptography = ">=48.0.0"
 pylsqpack = ">=1.1.1,<2.0.0"
 pyopenssl = ">=24"
 service-identity = ">=24.1.0"
@@ -1062,14 +1052,14 @@ typing-extensions = ">=4.16.0"
 
 [[package]]
 name = "pygments"
-version = "2.21.0"
+version = "2.21.1"
 description = "Pygments is a syntax highlighting package written in Python."
 optional = false
 python-versions = ">=3.9"
 groups = ["main", "dev"]
 files = [
-    {file = "pygments-2.21.0-py3-none-any.whl", hash = "sha256:2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9"},
-    {file = "pygments-2.21.0.tar.gz", hash = "sha256:610ca751c9bc2492b38eb9a38a7fbc93edbbb2d7182edaf34e66ae493dee5c8c"},
+    {file = "pygments-2.21.1-py3-none-any.whl", hash = "sha256:25abec17e464ad42ce80606a0f2f9d9097c59868e168ec41f28620c1d74f15e6"},
+    {file = "pygments-2.21.1.tar.gz", hash = "sha256:53c6f74de0141a082ac434e208b3f467b4698804b75b40e5e1570f331b04243d"},
 ]
 
 [package.extras]
@@ -1127,24 +1117,52 @@ packaging = ">=22.0"
 
 [[package]]
 name = "pylsqpack"
-version = "1.1.3"
+version = "1.2.1"
 description = "Python wrapper for the ls-qpack QPACK library"
 optional = false
 python-versions = ">=3.10"
 groups = ["main"]
 files = [
-    {file = "pylsqpack-1.1.3-cp310-abi3-macosx_10_9_x86_64.whl", hash = "sha256:11242dfb87124853c1af0931dc766c34f99e000ceca9cf1912883297b19509c5"},
-    {file = "pylsqpack-1.1.3-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:b220afff798cf59baf15489a4f1bd8d5f167d0f3224695380b767e8dffe8316b"},
-    {file = "pylsqpack-1.1.3-cp310-abi3-manylinux1_i686.manylinux_2_28_i686.manylinux_2_5_i686.whl", hash = "sha256:b733be9fc7ea9ac37945a3333a11c79838d8d9886fb9f6169376fc258333530b"},
-    {file = "pylsqpack-1.1.3-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:c1f1c495c161415a371535e524ab1a68753fe15c6534aaf87a3a50bfd804e85c"},
-    {file = "pylsqpack-1.1.3-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:4cac49c32d9f455bea012223b8e2bc64e79d4b94eb8a8a7f60a239947b09df97"},
-    {file = "pylsqpack-1.1.3-cp310-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:ff53d63bf96a90973fbfceb7381c11bf1656bd9704f703259f9ba38f71c6040d"},
-    {file = "pylsqpack-1.1.3-cp310-abi3-musllinux_1_2_i686.whl", hash = "sha256:6ba422e788309d0564f80cde1704d8857ae288951b7707f9fee7ab660ae56109"},
-    {file = "pylsqpack-1.1.3-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:20e870f903bfad70c3b65536049091d5d325367bcde6855dd6d2b7b419c45ae6"},
-    {file = "pylsqpack-1.1.3-cp310-abi3-win32.whl", hash = "sha256:8fdb02cb2d4c7e5b31ad6959398ccc2d6963f449f5776bf754a3425fbbb830f2"},
-    {file = "pylsqpack-1.1.3-cp310-abi3-win_amd64.whl", hash = "sha256:f25a63d645a3e3ad59c5d453048f91b2d9b0f3655b146d1491c18c783d584a56"},
-    {file = "pylsqpack-1.1.3-cp310-abi3-win_arm64.whl", hash = "sha256:bc3967c423fbba759b4353d0b467753b8f510c6f769bf3f68317ac4b8dfef9db"},
-    {file = "pylsqpack-1.1.3.tar.gz", hash = "sha256:cd4de1c914be239e99b6251f0c03ceeca5fe4d19dc67b727e921dcf3d3587d4d"},
+    {file = "pylsqpack-1.2.1-cp310-abi3-macosx_10_9_x86_64.whl", hash = "sha256:6e31acf1f4f5e6643de1e2982adaa32f1339faab04391534958a63ad19921ad5"},
+    {file = "pylsqpack-1.2.1-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:88b5c388deee3512712a0ac0492ee63f1004c1a45f592692af8fadfc6f4ec319"},
+    {file = "pylsqpack-1.2.1-cp310-abi3-manylinux1_i686.manylinux_2_28_i686.manylinux_2_5_i686.whl", hash = "sha256:b19d8994c2fa37bd542025375b322c00b773048fe0f54a7c80fd8492d6b512a8"},
+    {file = "pylsqpack-1.2.1-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:02c64050d95b59d7eaf1e908ff10c11ab28b30345a6f42176e5e5d1fc9cb1f0f"},
+    {file = "pylsqpack-1.2.1-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:ccc70b7e5e4d187a44cfe32600089532d564df1240434ace2d4cdd4ff3a5db33"},
+    {file = "pylsqpack-1.2.1-cp310-abi3-manylinux_2_31_riscv64.manylinux_2_39_riscv64.whl", hash = "sha256:2570d0fc4715bf07ab9f6d75e0da8c989c6e9b0db308897b7e4dbd505fefb9ce"},
+    {file = "pylsqpack-1.2.1-cp310-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:2049103f696c6f46be8ee7e322451ea6266c8343adbdc39deaf5c1d8037c2139"},
+    {file = "pylsqpack-1.2.1-cp310-abi3-musllinux_1_2_i686.whl", hash = "sha256:18281a606440f13556d57e0f3eff11bee21308aab68177f18de9ca6fb8af3968"},
+    {file = "pylsqpack-1.2.1-cp310-abi3-musllinux_1_2_riscv64.whl", hash = "sha256:d5d9daef043127636255ed6f5bda3422fa2417b42193dcb2abe5f5f7f26fea99"},
+    {file = "pylsqpack-1.2.1-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:81613a7ceae5874608b80ee559f3420d4ef6dff0a51602978a869db41fe6cab2"},
+    {file = "pylsqpack-1.2.1-cp310-abi3-win32.whl", hash = "sha256:a98c1682819b990263fbdc03da656a700f74cddeb79821473c9aae1103d404eb"},
+    {file = "pylsqpack-1.2.1-cp310-abi3-win_amd64.whl", hash = "sha256:2341caa29735cc07da0ffbab297d2d239c6c10329b2719dbc77b8b14bbcc2b00"},
+    {file = "pylsqpack-1.2.1-cp310-abi3-win_arm64.whl", hash = "sha256:5f06a7d61d1d48e119d47be5f7e7b7d92724fec7cbc611ecd6bf40387d009e62"},
+    {file = "pylsqpack-1.2.1-cp314-cp314t-macosx_10_15_x86_64.whl", hash = "sha256:6e2aa356606cdd6723dde5c10531bf0e82e08d4792b95e91f6dc53531139889a"},
+    {file = "pylsqpack-1.2.1-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:60eafdc685d8297ab916b71b0de0a1072e461e784a6e7f44cd313d65c51901e8"},
+    {file = "pylsqpack-1.2.1-cp314-cp314t-manylinux1_i686.manylinux_2_28_i686.manylinux_2_5_i686.whl", hash = "sha256:473db01b5cea73a4a6976a47404c3c0d70a7f1070c5d99d68b86c15d7bc06c69"},
+    {file = "pylsqpack-1.2.1-cp314-cp314t-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:c7a86f1a1ad1889affea996fc881531d0bd29bcaee83456cb616221ebce51d87"},
+    {file = "pylsqpack-1.2.1-cp314-cp314t-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:9c8f7bc92ab9729131733c00695ba3627721243d867bc8890ce06558446c9054"},
+    {file = "pylsqpack-1.2.1-cp314-cp314t-manylinux_2_31_riscv64.manylinux_2_39_riscv64.whl", hash = "sha256:38f7bd0432cb6fdbca21af50bcc91026af110667b1e5e494f37a256ffc18e459"},
+    {file = "pylsqpack-1.2.1-cp314-cp314t-musllinux_1_2_aarch64.whl", hash = "sha256:2519bec3218a963e1c25ce426fb836bb89e18bff74ff2d6b0d1fe2cf8270076d"},
+    {file = "pylsqpack-1.2.1-cp314-cp314t-musllinux_1_2_i686.whl", hash = "sha256:9bb645508d548b72a568f1a7ddd2cbad4d9b37e5b930e12d193ad1d455d27700"},
+    {file = "pylsqpack-1.2.1-cp314-cp314t-musllinux_1_2_riscv64.whl", hash = "sha256:fc9f5666a21bcb647a7b6698f29132270cfc944341c00c59021905786648dc9b"},
+    {file = "pylsqpack-1.2.1-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:4b6a4de0c76af564c8134ec02780d558966993bd22b707e015b84d6ef8243ad1"},
+    {file = "pylsqpack-1.2.1-cp314-cp314t-win32.whl", hash = "sha256:08f627f23a71a8037478c963dff29a25e21ef97899b23581282cc352cc61d732"},
+    {file = "pylsqpack-1.2.1-cp314-cp314t-win_amd64.whl", hash = "sha256:60fff97aa6f607af73b845a24cdc41df7e404590bd0c0009ee3352c8fc0c78d9"},
+    {file = "pylsqpack-1.2.1-cp314-cp314t-win_arm64.whl", hash = "sha256:6949710f008d4cca727d497d7e63cfc8a051d2dac5e7acf3bd12e0ce2584e179"},
+    {file = "pylsqpack-1.2.1-cp315-cp315t-macosx_10_15_x86_64.whl", hash = "sha256:16809d49c24597a6dc43dacb3ff9cb484fb00be82f8b495cf8ff1d0a35ba234d"},
+    {file = "pylsqpack-1.2.1-cp315-cp315t-macosx_11_0_arm64.whl", hash = "sha256:8339319882d4ac879cd0e5b2b909a27789215b0270509b9b4f803a237486b3a5"},
+    {file = "pylsqpack-1.2.1-cp315-cp315t-manylinux1_i686.manylinux_2_28_i686.manylinux_2_5_i686.whl", hash = "sha256:f6fb6200d76c8d4750d27f7fb67e999f73b748770160d96b380c85b05fece80f"},
+    {file = "pylsqpack-1.2.1-cp315-cp315t-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:5d5b3b882f463ffa6570b7f0868291998b470127d10281c935587ca984c337e2"},
+    {file = "pylsqpack-1.2.1-cp315-cp315t-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:d46e7f64e823c6279d1e43692a7b1c446e1b6b7a29d168bb41eb7b774354eb98"},
+    {file = "pylsqpack-1.2.1-cp315-cp315t-manylinux_2_31_riscv64.manylinux_2_39_riscv64.whl", hash = "sha256:291414262a2930066d23aec18abc60acd98bc8a7d03b62ee8443ffcbf9f977b6"},
+    {file = "pylsqpack-1.2.1-cp315-cp315t-musllinux_1_2_aarch64.whl", hash = "sha256:aa3941596bdfaa5f3c6c29233dfed2136b5fc63932973e5ea5776bb57323533b"},
+    {file = "pylsqpack-1.2.1-cp315-cp315t-musllinux_1_2_i686.whl", hash = "sha256:17c4fa810a6e804c721fe5fb2e9314693526c6efb190f0d1515d4359e6abb3dc"},
+    {file = "pylsqpack-1.2.1-cp315-cp315t-musllinux_1_2_riscv64.whl", hash = "sha256:b429a4e0069c1d3d6e8c0a768152b693023c5c4fb410572884f71d7edc56073d"},
+    {file = "pylsqpack-1.2.1-cp315-cp315t-musllinux_1_2_x86_64.whl", hash = "sha256:38013e2e2e7dddda34f8e7f360efa5913b3b6ea85892ff2e1a420aab9d5f41ef"},
+    {file = "pylsqpack-1.2.1-cp315-cp315t-win32.whl", hash = "sha256:f9be67a26d2bde45ce7be08c63b9d861bf8d8ae0c0aeb0ad57bbce8a2ec1ec94"},
+    {file = "pylsqpack-1.2.1-cp315-cp315t-win_amd64.whl", hash = "sha256:4341f8ab3c65f40de92082494640e74f76f67db49b17ba2b3e882b5a1b668ffc"},
+    {file = "pylsqpack-1.2.1-cp315-cp315t-win_arm64.whl", hash = "sha256:32b19e7d6c231f9ef567957e272da6b3c7d6a35a2495238cd7a7bc30e145435f"},
+    {file = "pylsqpack-1.2.1.tar.gz", hash = "sha256:305d22b5317135c57022e0d6426a504a1498a5bd9fcbf5f547f7f9d750df5fdb"},
 ]
 
 [[package]]
@@ -1338,14 +1356,14 @@ files = [
 
 [[package]]
 name = "typer"
-version = "0.29.4"
+version = "0.29.5"
 description = "Typer, build great CLIs. Easy to code. Based on Python type hints."
 optional = false
 python-versions = ">=3.11"
 groups = ["main"]
 files = [
-    {file = "typer-0.29.4-py3-none-any.whl", hash = "sha256:263ada9e3ccb6a12d5d40daaf0d1e7410d8fc34d1db6866fe75b3aecccb5e2de"},
-    {file = "typer-0.29.4.tar.gz", hash = "sha256:e28fb5e6b0c64359149bd670a79d3b3bd201136613ea94c85ef84c6c86e17ce6"},
+    {file = "typer-0.29.5-py3-none-any.whl", hash = "sha256:4faa8363dddaf3637e17aa3c172ae6d8e036da07cf8956d405e9acaff78d737b"},
+    {file = "typer-0.29.5.tar.gz", hash = "sha256:10a9806f2b03a5579ab2ebce39c5daba9c268b61b1a3e485db040ea0e1342e68"},
 ]
 
 [package.dependencies]
