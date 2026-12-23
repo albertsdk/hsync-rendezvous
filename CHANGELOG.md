@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The connection guard's per-IP handshake state is capped and swept, so
   source-IP churn can no longer grow the node's memory without bound.
 
+### Fixed
+
+- UPnP: when the router refuses to refresh the mapping (after a reboot, for
+  example), the node finds the router again and re-maps its port instead of
+  retrying the old gateway forever.
+
 ## [1.2.0] - 2026-12-05
 
 ### Added
