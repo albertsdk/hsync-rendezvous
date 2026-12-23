@@ -619,9 +619,7 @@ def run(
 
     if no_rate_limit:
         warn_event("rate limiting disabled", reason="--no-rate-limit")
-    # uvloop.run() is process-local and replaces the deprecated ``install()``
-    # + ``asyncio.run()`` pattern (the global event-loop-policy swap is slated
-    # for removal in Python 3.16). ``None`` keeps the stdlib loop.
+    # ``None`` (uvloop unavailable) selects the stdlib loop.
     loop_runner = _uvloop_runner() or asyncio.run
     _install_shutdown_handlers()
 
@@ -1027,10 +1025,8 @@ def _resolve_protected_buckets(cli_values: Sequence[str]) -> list[str]:
 def _uvloop_runner() -> Callable[..., Any] | None:
     """Return ``uvloop.run`` when uvloop is usable, else ``None`` (stdlib loop).
 
-    ``uvloop.install()`` swapped the process-wide asyncio event-loop policy, a
-    pattern deprecated on Python 3.12+ (``asyncio.set_event_loop_policy`` is
-    slated for removal in Python 3.16).  The ``run`` loop therefore uses the
-    process-local ``uvloop.run()`` runner; Windows has no uvloop.
+    The runner is process-local: it never touches the process-wide asyncio
+    event-loop policy. Windows has no uvloop.
     """
     if sys.platform == "win32":
         return None
