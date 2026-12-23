@@ -88,8 +88,9 @@ python/.venv/bin/python bench/compare.py /tmp/before.json /tmp/after.json
 
 ## Shared helpers
 
-- `bench/common.py` — deterministic CIDs, timing/stats and node-process sampling
-  (`proc_cpu_seconds` / `proc_rss_mb` / `cpu_percent`, stdlib only).
+- `bench/common.py` — deterministic CIDs, timing/stats and node-process CPU
+  sampling (`proc_cpu_seconds` / `cpu_percent`, stdlib only); RSS sampling is
+  `tests/harness.py::proc_rss_mb`.
 - `tests/harness.py` — wire frame builders, process lifecycle, QUIC and TLS/TCP
   clients plus the `open_session` transport selector shared by the load tiers, and
   the shared `client_config()` (single source used by the black-box suite and

@@ -23,17 +23,19 @@ from hsync_rendezvous.cli import (
     _check_stats_target,
     _install_shutdown_handlers,
     _near_expiry_reason,
-    _remove_ready_file,
     _resolve_identity,
     _resolve_metrics,
     _resolve_protected_buckets,
-    _watchdog_loop,
-    _write_ready_file,
     app,
     default_identity_path,
 )
 from hsync_rendezvous.core.handler import RendezvousConfigError
-from hsync_rendezvous.lifecycle import restart_loop
+from hsync_rendezvous.lifecycle import (
+    remove_ready_file,
+    restart_loop,
+    watchdog_loop,
+    write_ready_file,
+)
 from hsync_rendezvous.secret_sources import load_keys
 
 runner = CliRunner()
@@ -386,12 +388,12 @@ def test_protected_buckets_option_is_documented_in_help() -> None:
 
 def test_ready_file_helpers_write_pid_and_remove(tmp_path) -> None:
     ready = tmp_path / "ready"
-    _write_ready_file(str(ready))
+    write_ready_file(str(ready))
     assert ready.read_text(encoding="utf-8").strip() == str(os.getpid())
-    _remove_ready_file(str(ready))
+    remove_ready_file(str(ready))
     assert not ready.exists()
     # removing a missing file is a no-op, not an error
-    _remove_ready_file(str(ready))
+    remove_ready_file(str(ready))
 
 
 def test_restart_loop_reports_and_restarts_a_failed_maintenance_task(monkeypatch) -> None:
@@ -793,7 +795,7 @@ def test_watchdog_loop_feeds_the_service_manager(monkeypatch) -> None:
     )
 
     async def _run() -> None:
-        task = asyncio.create_task(_watchdog_loop(0.01))
+        task = asyncio.create_task(watchdog_loop(0.01))
         await asyncio.sleep(0.2)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):

@@ -20,11 +20,11 @@ import struct
 import pytest
 from aioquic.asyncio import connect
 from aioquic.quic.configuration import QuicConfiguration
+from hsync_common.stun import STUN_HEADER_BYTES
 
 from hsync_rendezvous.core.handler import RendezvousHandler
 from hsync_rendezvous.server import RDV_ALPN, start_server
 from hsync_rendezvous.transport.stun import (
-    STUN_HEADER_BYTES,
     StunResponder,
     build_binding_response,
     is_binding_request,

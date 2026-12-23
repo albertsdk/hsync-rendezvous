@@ -290,28 +290,16 @@ class RoutingTable:
         self._records[key] = record
         return True
 
-    def _unindex(self, key: tuple[str, str, str | None]) -> None:
-        """Remove ``key`` from ``_by_group``/``_pos`` (O(1) swap-remove).
-
-        Does NOT touch ``_by_cid``: ``remove`` pops the whole ``(cid, bucket)`` set
-        itself, and ``prune`` discards the key from it inline.
-        """
-        _group_remove(self._by_group, self._pos, (key[1], key[2]), key)
-
-    def _decrement_bucket(self, bucket: str) -> None:
-        """Account one record leaving ``bucket`` (keeps ``_per_bucket`` exact)."""
-        remaining = self._per_bucket.get(bucket, 0) - 1
-        if remaining > 0:
-            self._per_bucket[bucket] = remaining
-        else:
-            self._per_bucket.pop(bucket, None)
-
     def _drop(self, key: tuple[str, str, str | None]) -> None:
-        """Remove ``key`` from ``_records``, the group index and the bucket count."""
-        bucket = key[1]
+        """Remove ``key`` from ``_records``, every index and the bucket count."""
         del self._records[key]
-        self._unindex(key)
-        self._decrement_bucket(bucket)
+        _group_remove(self._by_group, self._pos, (key[1], key[2]), key)
+        _cid_discard(self._by_cid, key)
+        remaining = self._per_bucket.get(key[1], 0) - 1
+        if remaining > 0:
+            self._per_bucket[key[1]] = remaining
+        else:
+            self._per_bucket.pop(key[1], None)
 
     def _rebuild_indexes(self) -> None:
         """Rebuild every secondary index from ``_records`` in one linear pass."""
@@ -358,9 +346,6 @@ class RoutingTable:
         ]
         for key in doomed:
             self._drop(key)
-            # _drop (via _unindex) does not touch _by_cid — see its contract:
-            # the caller updates the cid index, so it always mirrors _records.
-            _cid_discard(self._by_cid, key)
         return len(doomed)
 
     def source_ips(self, cid: str, bucket: str) -> list[str]:
@@ -432,16 +417,14 @@ class RoutingTable:
         mass_expiry = len(expired) * 2 >= total
         if not mass_expiry and max_remove is not None and len(expired) > max_remove:
             expired = expired[:max_remove]
-        for key in expired:
-            del self._records[key]
         if mass_expiry:
             # Mass expiry: one bulk rebuild beats N swap-removes + set discards.
+            for key in expired:
+                del self._records[key]
             self._rebuild_indexes()
         else:
             for key in expired:
-                self._unindex(key)
-                self._decrement_bucket(key[1])
-                _cid_discard(self._by_cid, key)
+                self._drop(key)
         return len(expired)
 
     # -- queries -----------------------------------------------------------

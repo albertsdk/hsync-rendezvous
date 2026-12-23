@@ -19,11 +19,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import socket
 import ssl
 from collections.abc import Callable
 
 from hsync_common.protocol.rendezvous import RDV_ALPN, RDV_IDLE_TIMEOUT
+from hsync_common.streams import close_writer
 
 from hsync_rendezvous.core.diagnostics import debug_event, error_event
 from hsync_rendezvous.core.guard import ConnectionGuard
@@ -178,15 +180,9 @@ class RendezvousTcpProtocol:
             )
         finally:
             self._release()
-            if not writer.is_closing():
-                writer.close()
+            close_writer(writer)
             with contextlib.suppress(Exception):
                 await writer.wait_closed()
-
-    @property
-    def peer_ip(self) -> str:
-        """Observed source address (only for diagnostics/tests)."""
-        return self._peer_ip
 
 
 class TcpListener:
@@ -249,7 +245,6 @@ class TcpListener:
             # visible without --debug, while the exception class carries no peer
             # identity.
             error_event("tcp session failed", exc=type(exc).__name__)
-            debug_event("tcp session failed", exc=type(exc).__name__)
             with contextlib.suppress(OSError):
                 conn.close()
 
@@ -283,11 +278,7 @@ def tcp_protocol_factory(
     guard: ConnectionGuard | None,
 ) -> Callable[[], RendezvousTcpProtocol]:
     """Build the per-connection protocol factory for one shared handler."""
-
-    def _create() -> RendezvousTcpProtocol:
-        return RendezvousTcpProtocol(handler, context, guard)
-
-    return _create
+    return functools.partial(RendezvousTcpProtocol, handler, context, guard)
 
 
 def bind_tcp_socket(host: str, port: int) -> socket.socket:

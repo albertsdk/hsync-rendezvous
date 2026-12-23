@@ -52,14 +52,13 @@ class UpnpManager:
 
     def __init__(
         self,
-        internal_port: int,
+        port: int,
         *,
-        external_port: int | None = None,
         refresh_interval: float = 300.0,
         protocols: Sequence[str] = DEFAULT_PROTOCOLS,
     ) -> None:
-        self.internal_port = internal_port
-        self.external_port = external_port if external_port is not None else internal_port
+        # The router forwards the node's own port: external == internal.
+        self.port = port
         self.refresh_interval = refresh_interval
         self.protocols = tuple(protocols)
         self._active: IgdService | None = None
@@ -102,34 +101,41 @@ class UpnpManager:
         except UpnpError as exc:
             warn_event("upnp unmap failed", reason=exc)
         else:
-            debug_event("upnp mappings removed", port=self.external_port, proto=self._proto_label)
+            debug_event("upnp mappings removed", port=self.port, proto=self._proto_label)
 
     def _ensure_mapped(self) -> None:
         service = self._active
-        if service is None:
-            service = discover_igd()
-            if service is None:
-                if not self._reported_missing:
-                    warn_event("upnp no igd on lan", port=self.external_port)
-                    self._reported_missing = True
+        if service is not None:
+            try:
+                # Refresh the existing mappings (idempotent AddPortMapping).
+                self._add_mapping(service)
+            except UpnpError:
+                # The cached IGD is gone or refuses (a router reboot may have
+                # moved the gateway): forget it and rediscover below.
+                self._active = None
+                debug_event("upnp cached igd lost", port=self.port)
+            else:
                 return
-            self._add_mapping(service)
-            self._active = service
-            debug_event("upnp mapping active", port=self.external_port, proto=self._proto_label)
+        service = discover_igd()
+        if service is None:
+            if not self._reported_missing:
+                warn_event("upnp no igd on lan", port=self.port)
+                self._reported_missing = True
             return
-        # Refresh the existing mappings (idempotent AddPortMapping).
         self._add_mapping(service)
+        self._active = service
+        debug_event("upnp mapping active", port=self.port, proto=self._proto_label)
 
     def _add_mapping(self, service: IgdService) -> None:
         for protocol in self.protocols:
             add_port_mapping(
                 service,
-                internal_port=self.internal_port,
-                external_port=self.external_port,
+                internal_port=self.port,
+                external_port=self.port,
                 lease_duration=self._lease_duration,
                 protocol=protocol,
             )
 
     def _delete_mapping(self, service: IgdService) -> None:
         for protocol in self.protocols:
-            delete_port_mapping(service, external_port=self.external_port, protocol=protocol)
+            delete_port_mapping(service, external_port=self.port, protocol=protocol)

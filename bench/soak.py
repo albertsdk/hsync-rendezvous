@@ -40,11 +40,11 @@ from common import (
     format_cpu,
     make_cids,
     proc_cpu_seconds,
-    proc_rss_mb,
 )
 from harness import (
     leave_frame,
     open_session,
+    proc_rss_mb,
     query_frame,
     refresh_frame,
     register_frame,

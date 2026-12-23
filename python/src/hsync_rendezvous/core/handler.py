@@ -17,6 +17,7 @@ import time
 from collections.abc import Callable, Iterable, Mapping
 from typing import Literal
 
+from hsync_common.net import source_budget_key
 from hsync_common.protocol.rendezvous import (
     RDV_FRAME_ADAPTER,
     BucketProto,
@@ -38,22 +39,6 @@ from pydantic import SecretStr, ValidationError
 
 from hsync_rendezvous.core.diagnostics import debug_enabled, debug_event, debug_log
 from hsync_rendezvous.core.handler_policy import (
-    BAD_TOKEN_IP_LIMIT,
-    OP_IP_BURST,
-    OP_IP_RATE_PER_SECOND,
-    PARSE_IP_BURST,
-    PARSE_IP_LIMIT,
-    QUERY_IP_BURST,
-    QUERY_IP_LIMIT,
-    QUERY_PAIR_BURST,
-    QUERY_PAIR_LIMIT,
-    REGISTER_PAIR_BURST,
-    REGISTER_PAIR_LIMIT,
-    RELAY_CONNECT_BURST,
-    RELAY_CONNECT_LIMIT,
-    RELAY_LISTEN_BURST,
-    RELAY_LISTEN_LIMIT,
-    WINDOW_SECONDS,
     AuthorizationPolicy,
     RequestRateLimits,
 )
@@ -66,22 +51,8 @@ from hsync_rendezvous.core.wire import ack_bytes, peer_fragment, response_bytes
 from hsync_rendezvous.protocol.relay_wire import error_frame
 
 __all__ = [
-    "BAD_TOKEN_IP_LIMIT",
-    "OP_IP_BURST",
-    "OP_IP_RATE_PER_SECOND",
-    "PARSE_IP_BURST",
-    "PARSE_IP_LIMIT",
-    "QUERY_IP_BURST",
-    "QUERY_IP_LIMIT",
-    "QUERY_PAIR_BURST",
-    "QUERY_PAIR_LIMIT",
-    "REGISTER_PAIR_BURST",
-    "REGISTER_PAIR_LIMIT",
-    "RELAY_CONNECT_BURST",
-    "RELAY_CONNECT_LIMIT",
-    "RELAY_LISTEN_BURST",
-    "RELAY_LISTEN_LIMIT",
-    "WINDOW_SECONDS",
+    "PRUNE_INTERVAL_SECONDS",
+    "REQUEST_PATH_PRUNE_BUDGET",
     "RendezvousConfigError",
     "RendezvousHandler",
 ]
@@ -90,7 +61,7 @@ __all__ = [
 _AuthResult = Literal["ok", "token_required", "rate_limited"]
 
 # TTL sweep cadence (spec: prune every 15 s).
-_PRUNE_INTERVAL_SECONDS = 15.0
+PRUNE_INTERVAL_SECONDS = 15.0
 
 # Max expired records one request-path sweep may remove (see _maybe_prune).
 REQUEST_PATH_PRUNE_BUDGET = 2048
@@ -164,7 +135,7 @@ class RendezvousHandler:
             )
         )
         # ``None`` sentinel forces the first handle() to sweep; a 0.0 seed would
-        # skip the first sweep when monotonic() < prune_interval (recent boot).
+        # skip the first sweep when monotonic() < PRUNE_INTERVAL_SECONDS (recent boot).
         self._last_prune: float | None = None
         protected = set(protected_buckets)
         # The expected tokens are derived per TLS identity (bind_identity); the
@@ -234,7 +205,7 @@ class RendezvousHandler:
     # ------------------------------------------------------------------ API
 
     def _maybe_prune(self) -> None:
-        """Run a TTL sweep at most once per prune_interval.
+        """Run a TTL sweep at most once per PRUNE_INTERVAL_SECONDS.
 
         The request-path sweep carries a removal budget: pruning runs
         synchronously inside the frame handler, so a node that fell far behind
@@ -245,7 +216,7 @@ class RendezvousHandler:
         """
         now = time.monotonic()
         last = self._last_prune
-        if last is None or now - last >= _PRUNE_INTERVAL_SECONDS:
+        if last is None or now - last >= PRUNE_INTERVAL_SECONDS:
             self.prune(now, max_remove=REQUEST_PATH_PRUNE_BUDGET)
             self._last_prune = now
 
@@ -290,7 +261,7 @@ class RendezvousHandler:
         # stay silently dropped and are bounded by their own budget).
         refused = self._charge_or_refuse(
             self.rate_limits.ops_ip,
-            self.rate_limits.ip_key(peer_ip),
+            source_budget_key(peer_ip),
             name="ops_ip",
             peer=f"{peer_ip}:{peer_port}",
         )
@@ -299,7 +270,7 @@ class RendezvousHandler:
 
         # Prune expired records periodically (spec: every 15 s) so memory does
         # not grow unbounded under sustained load. Runs on the first handle()
-        # (self._last_prune is None) and then once per prune_interval.
+        # (self._last_prune is None) and then once per PRUNE_INTERVAL_SECONDS.
         self._maybe_prune()
 
         if debug_enabled():
@@ -452,10 +423,6 @@ class RendezvousHandler:
             debug_log(f"prune removed {removed} expired record(s)")
         return removed
 
-    @property
-    def prune_interval(self) -> float:
-        return _PRUNE_INTERVAL_SECONDS
-
     # ------------------------------------------------------------- register
 
     def _register(
@@ -463,7 +430,6 @@ class RendezvousHandler:
     ) -> bytes | None:
         refused = self._admit(
             "register",
-            self.rate_limits.register_pair,
             model.bucket,
             model.bucket_token,
             peer_ip,
@@ -529,7 +495,6 @@ class RendezvousHandler:
     ) -> bytes | None:
         refused = self._admit(
             "refresh",
-            self.rate_limits.register_pair,
             model.bucket,
             model.bucket_token,
             peer_ip,
@@ -680,7 +645,7 @@ class RendezvousHandler:
             # the bucket namespace to enumerate the peer population.
             refused = self._charge_or_refuse(
                 self.rate_limits.query_ip,
-                self.rate_limits.ip_key(peer_ip),
+                source_budget_key(peer_ip),
                 name="query_ip",
                 bucket=model.bucket,
                 peer=peer_ip,
@@ -766,12 +731,14 @@ class RendezvousHandler:
                 peer=peer_display,
                 reason=result,
             )
-        return self._refusal(result, peer_ip)
+        retry_after = (
+            self.rate_limits.bad_token_retry_after(peer_ip) if result == "rate_limited" else None
+        )
+        return self._refuse(result, retry_after)
 
     def _admit(
         self,
         event: str,
-        limiter: TokenBucketLimiter,
         bucket: str,
         token: str | None,
         peer_ip: str,
@@ -779,29 +746,27 @@ class RendezvousHandler:
         *,
         cid: str | None = None,
     ) -> bytes | None:
-        """Charge the per-(IP, bucket) limiter, then authorize; ``None`` = admitted.
+        """Charge ``register_pair``, then authorize; ``None`` = admitted.
 
         Shared by register and refresh. The limiter is keyed by (source IP,
         bucket) so a single abusive source cannot exhaust a budget shared with
         every other peer of the bucket.
         """
+        peer = f"{peer_ip}:{peer_port}"
         # When rate limits are disabled every ``_charge_or_refuse`` is a no-op,
         # so the (IP, bucket) key string is not built either.
         if self.rate_limits.enforce:
-            pair_key = self.rate_limits.pair_key(peer_ip, bucket)
             refused = self._charge_or_refuse(
-                limiter,
-                pair_key,
+                self.rate_limits.register_pair,
+                self.rate_limits.pair_key(peer_ip, bucket),
                 name="register_pair",
                 cid=cid,
                 bucket=bucket,
-                peer=f"{peer_ip}:{peer_port}",
+                peer=peer,
             )
             if refused is not None:
                 return refused
-        return self._authorize_or_refuse(
-            event, bucket, token, peer_ip, peer_display=f"{peer_ip}:{peer_port}", cid=cid
-        )
+        return self._authorize_or_refuse(event, bucket, token, peer_ip, peer_display=peer, cid=cid)
 
     def _charge_or_refuse(
         self,
@@ -829,26 +794,11 @@ class RendezvousHandler:
             debug_event(f"{name} rate_limited", cid=cid, bucket=bucket, peer=peer)
         if refusal is not None:
             return refusal(limiter, key)
-        return self._rate_limited(limiter, key)
+        return self._refuse("rate_limited", limiter.retry_after(key))
 
-    def _refusal(self, error: Literal["token_required", "rate_limited"], peer_ip: str) -> bytes:
-        if error == "rate_limited":
-            return self._rate_limited_peer(peer_ip)
-        return self._response(peers=[], error=error, retry_after=None)
-
-    def _rate_limited(self, limiter: TokenBucketLimiter, key: str) -> bytes:
-        return self._response(
-            peers=[],
-            error="rate_limited",
-            retry_after=limiter.retry_after(key),
-        )
-
-    def _rate_limited_peer(self, peer_ip: str) -> bytes:
-        return self._response(
-            peers=[],
-            error="rate_limited",
-            retry_after=self.rate_limits.bad_token_retry_after(peer_ip),
-        )
+    def _refuse(self, error: RdvQueryError, retry_after: int | None = None) -> bytes:
+        """The uniform empty-``response`` refusal carrying ``error``."""
+        return self._response(peers=[], error=error, retry_after=retry_after)
 
     def _response(
         self,

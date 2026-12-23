@@ -25,12 +25,11 @@ _SAMPLE_RE = re.compile(r"hsync_rendezvous_[a-z0-9_]+(\{[^}]*\})? -?[0-9.]+")
 
 def test_levels_and_peaks_follow_the_events() -> None:
     stats = NodeStats()
-    stats.connections_changed(2, opened=True)
-    stats.connections_changed(5, opened=True)
+    stats.connections_changed(2)
+    stats.connections_changed(5)
     stats.connections_changed(1)
     # The level follows the last observation; the peak never decreases.
     assert (stats.connections_current, stats.connections_peak) == (1, 5)
-    assert stats.connections_total == 2
 
     stats.peers_changed(7, written=True)
     stats.peers_changed(3)
@@ -94,7 +93,7 @@ def test_limit_hits_and_drops_ignore_unknown_labels() -> None:
 
 def test_status_text_is_one_short_line() -> None:
     stats = NodeStats()
-    stats.connections_changed(3, opened=True)
+    stats.connections_changed(3)
     stats.transport_connections_changed("quic", 3, opened=True)
     stats.peers_changed(12, written=True)
     stats.relay_session_opened()
@@ -105,7 +104,7 @@ def test_status_text_is_one_short_line() -> None:
 
 def test_exposition_has_a_fixed_cardinality_and_valid_types() -> None:
     stats = NodeStats()
-    stats.connections_changed(3, opened=True)
+    stats.connections_changed(3)
     stats.peers_changed(11, written=True)
     stats.metrics_request("ok")
     body = stats.render_prometheus()

@@ -42,7 +42,6 @@ def _resolve_secret(
     what: str,
     fd_flag: str,
     file_flag: str,
-    fd_source: str,
 ) -> tuple[str, str] | None:
     """Resolve one startup secret from a descriptor or an operator-managed file.
 
@@ -59,7 +58,7 @@ def _resolve_secret(
     if fd is None or fd < 0:
         return None
     _reject_std_secret_fd(fd, what=what, example=fd_flag)
-    return _read_fd(fd, source=fd_source, what=what), fd_source
+    return _read_fd(fd, source=fd_flag, what=what), fd_flag
 
 
 def load_keys(keys_fd: int | None, keys_file: str | None = None) -> dict[str, SecretStr]:
@@ -77,7 +76,6 @@ def load_keys(keys_fd: int | None, keys_file: str | None = None) -> dict[str, Se
         what="group keys",
         fd_flag="--keys-fd",
         file_flag="--keys-file",
-        fd_source="--keys-fd",
     )
     if resolved is None:
         return {}
@@ -136,7 +134,6 @@ def read_metrics_token(token_fd: int | None, token_file: str | None) -> str:
         what="the metrics token",
         fd_flag="--metrics-token-fd",
         file_flag="--metrics-token-file",
-        fd_source="--metrics-token-fd",
     )
     if resolved is None:
         raise RendezvousConfigError(

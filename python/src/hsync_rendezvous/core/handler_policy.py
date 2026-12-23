@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 
+from hsync_common.net import source_budget_key
 from hsync_common.protocol.rdv_tokens import (
     BUCKET_TOKEN_LEN,
     constant_time_equals,
@@ -25,8 +26,6 @@ from hsync_common.protocol.rdv_tokens import (
     is_valid_bucket_token,
 )
 from hsync_common.ratelimit import TokenBucketLimiter
-
-from hsync_rendezvous.core.source import source_key
 
 __all__ = [
     "BAD_TOKEN_IP_LIMIT",
@@ -144,7 +143,7 @@ class AuthorizationPolicy:
 class RequestRateLimits:
     """All per-IP/per-(IP, bucket) budgets of one node.
 
-    Each limiter is keyed by the peer's source (``source_key``: the IPv4 address
+    Each limiter is keyed by the peer's source (``source_budget_key``: the IPv4 address
     or the IPv6 /64), or by ``(source, bucket)``, never by a shared
     bucket alone, so one abusive source cannot exhaust a global budget. The
     malformed-frame budget is the pre-parse gate; the failed-token budget is
@@ -165,41 +164,7 @@ class RequestRateLimits:
         self.bad_parse_ip = limiter(PARSE_IP_BURST, PARSE_IP_LIMIT, WINDOW_SECONDS)
         self.relay_connect_pair = limiter(RELAY_CONNECT_BURST, RELAY_CONNECT_LIMIT, WINDOW_SECONDS)
         self.relay_listen_pair = limiter(RELAY_LISTEN_BURST, RELAY_LISTEN_LIMIT, WINDOW_SECONDS)
-
-    @staticmethod
-    def ip_key(peer_ip: str) -> str:
-        """Key for a per-IP budget (the address's accounting source)."""
-        return source_key(peer_ip)
-
-    @staticmethod
-    def pair_key(peer_ip: str, bucket: str) -> str:
-        """Key for a per-(IP, bucket) budget."""
-        return f"{source_key(peer_ip)}|{bucket}"
-
-    def limit_ok(self, limiter: TokenBucketLimiter, key: str) -> bool:
-        """Consume one token, or always admit when rate limits are disabled."""
-        return not self.enforce or limiter.allow(key)
-
-    def parse_allowed(self, peer_ip: str) -> bool:
-        """Whether *peer_ip* may reach the parser (pre-parse gate)."""
-        return not self.enforce or self.bad_parse_ip.has_tokens(source_key(peer_ip))
-
-    def charge_parse(self, peer_ip: str) -> None:
-        """Consume one malformed-frame token (no-op when limits are disabled)."""
-        if self.enforce:
-            self.bad_parse_ip.allow(source_key(peer_ip))
-
-    def allow_bad_token(self, peer_ip: str) -> bool:
-        """Consume one failed-token token; True when the attempt may be answered."""
-        return not self.enforce or self.bad_token_ip.allow(source_key(peer_ip))
-
-    def bad_token_retry_after(self, peer_ip: str) -> int:
-        """Seconds until the failed-token budget refills for *peer_ip*."""
-        return int(self.bad_token_ip.retry_after(source_key(peer_ip)))
-
-    def evict_stale(self) -> None:
-        """Drop fully-refilled buckets (background sweep, never the request path)."""
-        for limiter in (
+        self._all = (
             self.ops_ip,
             self.query_pair,
             self.query_ip,
@@ -208,5 +173,35 @@ class RequestRateLimits:
             self.bad_parse_ip,
             self.relay_connect_pair,
             self.relay_listen_pair,
-        ):
+        )
+
+    @staticmethod
+    def pair_key(peer_ip: str, bucket: str) -> str:
+        """Key for a per-(IP, bucket) budget."""
+        return f"{source_budget_key(peer_ip)}|{bucket}"
+
+    def limit_ok(self, limiter: TokenBucketLimiter, key: str) -> bool:
+        """Consume one token, or always admit when rate limits are disabled."""
+        return not self.enforce or limiter.allow(key)
+
+    def parse_allowed(self, peer_ip: str) -> bool:
+        """Whether *peer_ip* may reach the parser (pre-parse gate)."""
+        return not self.enforce or self.bad_parse_ip.has_tokens(source_budget_key(peer_ip))
+
+    def charge_parse(self, peer_ip: str) -> None:
+        """Consume one malformed-frame token (no-op when limits are disabled)."""
+        if self.enforce:
+            self.bad_parse_ip.allow(source_budget_key(peer_ip))
+
+    def allow_bad_token(self, peer_ip: str) -> bool:
+        """Consume one failed-token token; True when the attempt may be answered."""
+        return not self.enforce or self.bad_token_ip.allow(source_budget_key(peer_ip))
+
+    def bad_token_retry_after(self, peer_ip: str) -> int:
+        """Seconds until the failed-token budget refills for *peer_ip*."""
+        return int(self.bad_token_ip.retry_after(source_budget_key(peer_ip)))
+
+    def evict_stale(self) -> None:
+        """Drop fully-refilled buckets (background sweep, never the request path)."""
+        for limiter in self._all:
             limiter.evict_stale()

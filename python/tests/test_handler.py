@@ -524,7 +524,7 @@ def test_private_node_refuses_unkeyed_bucket_like_a_wrong_token() -> None:
 @pytest.mark.parametrize("frame_type", ["relay_connect", "relay_listen"])
 def test_relay_failures_charge_the_failed_token_budget(frame_type: str) -> None:
     """All relay frame kinds share the per-IP failed-token budget."""
-    from hsync_rendezvous.core.handler import BAD_TOKEN_IP_LIMIT
+    from hsync_rendezvous.core.handler_policy import BAD_TOKEN_IP_LIMIT
 
     h = make_handler(private=True, keys={"shared": "kshared"})
     for index in range(BAD_TOKEN_IP_LIMIT):
@@ -549,7 +549,7 @@ def test_relay_failures_charge_the_failed_token_budget(frame_type: str) -> None:
 
 
 def test_private_node_failed_token_budget_still_applies() -> None:
-    from hsync_rendezvous.core.handler import BAD_TOKEN_IP_LIMIT
+    from hsync_rendezvous.core.handler_policy import BAD_TOKEN_IP_LIMIT
 
     h = make_handler(private=True, keys={"shared": "kshared"})
     for _ in range(BAD_TOKEN_IP_LIMIT):  # the failed-token budget per IP
@@ -594,7 +594,7 @@ def test_private_node_without_keys_fails_fast() -> None:
 
 
 def test_query_rate_limited_per_ip_bucket_pair() -> None:
-    from hsync_rendezvous.core.handler import QUERY_PAIR_BURST
+    from hsync_rendezvous.core.handler_policy import QUERY_PAIR_BURST
 
     h = make_handler()
     results = []
@@ -613,7 +613,7 @@ def test_query_rate_limited_per_ip_bucket_pair() -> None:
 
 
 def test_register_rate_limited_per_ip_bucket_pair() -> None:
-    from hsync_rendezvous.core.handler import REGISTER_PAIR_BURST
+    from hsync_rendezvous.core.handler_policy import REGISTER_PAIR_BURST
 
     h = make_handler()
     for _ in range(REGISTER_PAIR_BURST):  # register/refresh per (IP, bucket)
@@ -627,7 +627,7 @@ def test_register_rate_limited_per_ip_bucket_pair() -> None:
 
 
 def test_bad_token_attempts_rate_limited_per_ip() -> None:
-    from hsync_rendezvous.core.handler import BAD_TOKEN_IP_LIMIT
+    from hsync_rendezvous.core.handler_policy import BAD_TOKEN_IP_LIMIT
 
     h = make_handler(protected=("shared",))
     for _ in range(BAD_TOKEN_IP_LIMIT):  # the failed-token budget per IP
@@ -640,7 +640,7 @@ def test_bad_token_attempts_rate_limited_per_ip() -> None:
 
 def test_rotating_addresses_inside_one_ipv6_slash_64_share_the_rate_limits() -> None:
     """Regression: a host could mint a fresh per-IP budget per address of its /64."""
-    from hsync_rendezvous.core.handler import BAD_TOKEN_IP_LIMIT
+    from hsync_rendezvous.core.handler_policy import BAD_TOKEN_IP_LIMIT
 
     h = make_handler(protected=("shared",))
     for index in range(BAD_TOKEN_IP_LIMIT):
@@ -857,7 +857,7 @@ def test_malformed_frames_have_their_own_budget() -> None:
     starts from its own fresh budget.
     """
     h = make_handler()
-    from hsync_rendezvous.core.handler import PARSE_IP_BURST
+    from hsync_rendezvous.core.handler_policy import PARSE_IP_BURST
 
     for _ in range(PARSE_IP_BURST):
         assert h.handle(b"{oops", peer_ip="10.0.0.9", peer_port=1) is None
@@ -872,7 +872,7 @@ def test_malformed_frames_have_their_own_budget() -> None:
 
 def test_generic_per_ip_admission_cap() -> None:
     h = make_handler()
-    from hsync_rendezvous.core.handler import OP_IP_BURST
+    from hsync_rendezvous.core.handler_policy import OP_IP_BURST
 
     # ``leave`` frames are charged the aggregate admission budget and nothing
     # else, so this drains exactly one limiter.
@@ -908,7 +908,7 @@ def test_a_client_at_the_fastest_cadence_is_never_refused(monkeypatch) -> None:
     clock = _Clock()
     monkeypatch.setattr(ratelimit_mod.time, "monotonic", clock.monotonic)
     h = make_handler()
-    from hsync_rendezvous.core.handler import WINDOW_SECONDS
+    from hsync_rendezvous.core.handler_policy import WINDOW_SECONDS
 
     for _ in range(int(WINDOW_SECONDS)):
         clock.now += 1.0
@@ -933,7 +933,7 @@ def test_a_nat_umbrella_is_served_without_refusals(monkeypatch) -> None:
     clock = _Clock()
     monkeypatch.setattr(ratelimit_mod.time, "monotonic", clock.monotonic)
     h = make_handler()
-    from hsync_rendezvous.core.handler import WINDOW_SECONDS
+    from hsync_rendezvous.core.handler_policy import WINDOW_SECONDS
 
     start_burst = 8  # the client's documented cold-start query burst
     ip = "10.0.0.9"
@@ -981,7 +981,7 @@ def test_the_budgets_are_mutually_consistent() -> None:
     aggregate; and both per-(IP, bucket) budgets serve the fastest cadence a
     client may configure (one request per second of the window).
     """
-    from hsync_rendezvous.core import handler as h
+    from hsync_rendezvous.core import handler_policy as h
     from hsync_rendezvous.core import limits
 
     assert h.OP_IP_RATE_PER_SECOND <= limits.HANDSHAKE_RATE_PER_SECOND
@@ -1308,7 +1308,7 @@ def test_token_authorized_source_may_replace_a_protected_record() -> None:
 
 def test_register_limit_is_isolated_per_source_ip() -> None:
     """One source cannot exhaust the registration budget of another in the same bucket."""
-    from hsync_rendezvous.core.handler import REGISTER_PAIR_BURST
+    from hsync_rendezvous.core.handler_policy import REGISTER_PAIR_BURST
 
     h = make_handler()
     for _ in range(REGISTER_PAIR_BURST):
@@ -1322,7 +1322,7 @@ def test_register_limit_is_isolated_per_source_ip() -> None:
 
 def test_query_ip_cap_is_isolated_per_source() -> None:
     """The aggregate per-IP query cap throttles an enumerator, not its neighbours."""
-    from hsync_rendezvous.core.handler import QUERY_IP_BURST
+    from hsync_rendezvous.core.handler_policy import QUERY_IP_BURST
 
     h = make_handler()
     # Distinct buckets so the per-(IP, bucket) limiter never triggers first: the

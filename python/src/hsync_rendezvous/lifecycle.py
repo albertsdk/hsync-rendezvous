@@ -18,7 +18,11 @@ from hsync_common.fs import atomic_write_text
 from hsync_rendezvous.binding import ReadyFileError
 from hsync_rendezvous.core.diagnostics import error_event, warn_event
 from hsync_rendezvous.core.guard import ConnectionGuard
-from hsync_rendezvous.core.handler import REQUEST_PATH_PRUNE_BUDGET, RendezvousHandler
+from hsync_rendezvous.core.handler import (
+    PRUNE_INTERVAL_SECONDS,
+    REQUEST_PATH_PRUNE_BUDGET,
+    RendezvousHandler,
+)
 from hsync_rendezvous.core.stats import NodeStats
 from hsync_rendezvous.systemd import notify_status, notify_watchdog
 
@@ -90,7 +94,7 @@ async def prune_loop(
 ) -> None:
     """Spec: prune the TTL routing table every 15 s."""
     while True:
-        await asyncio.sleep(handler.prune_interval)
+        await asyncio.sleep(PRUNE_INTERVAL_SECONDS)
         # Chunked: one unbudgeted sweep over a large stale backlog would block the
         # event loop for its whole duration, so the background sweep yields
         # between bounded batches instead (the request path is bounded too). An

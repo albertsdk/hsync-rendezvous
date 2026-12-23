@@ -16,10 +16,8 @@ Consumers: ``hsync-rendezvous`` (QUIC/UDP listener), tests.
 
 from __future__ import annotations
 
-from typing import cast
-
+from hsync_common.net import source_budget_key
 from hsync_common.ratelimit import TokenBucketLimiter
-from hsync_common.stun import STUN_HEADER_BYTES
 from hsync_common.stun import binding_response as _binding_response
 from hsync_common.stun import is_binding_request as _is_binding_request
 
@@ -30,11 +28,9 @@ from hsync_rendezvous.core.limits import (
     STUN_MAX_TRACKED_IPS,
     STUN_RATE_PER_SECOND,
 )
-from hsync_rendezvous.core.source import source_key
 from hsync_rendezvous.protocol.streams import Address, DatagramSender
 
 __all__ = [
-    "STUN_HEADER_BYTES",
     "StunResponder",
     "build_binding_response",
     "is_binding_request",
@@ -47,7 +43,7 @@ def is_binding_request(data: bytes) -> bool:
     The wire rules live in ``hsync_common.stun`` (shared with the client); this
     wrapper applies the node's own :data:`STUN_MAX_REQUEST_BYTES`.
     """
-    return bool(_is_binding_request(data, max_request_bytes=STUN_MAX_REQUEST_BYTES))
+    return _is_binding_request(data, max_request_bytes=STUN_MAX_REQUEST_BYTES)
 
 
 def build_binding_response(data: bytes, host: str, port: int) -> bytes | None:
@@ -56,10 +52,7 @@ def build_binding_response(data: bytes, host: str, port: int) -> bytes | None:
     ``host``/``port`` are the datagram's source endpoint: the answer is the
     peer's server-reflexive view of its own socket.
     """
-    return cast(
-        bytes | None,
-        _binding_response(data, host, port, max_request_bytes=STUN_MAX_REQUEST_BYTES),
-    )
+    return _binding_response(data, host, port, max_request_bytes=STUN_MAX_REQUEST_BYTES)
 
 
 class StunResponder:
@@ -88,7 +81,7 @@ class StunResponder:
         if not is_binding_request(data):
             return False
         source = str(addr[0])
-        if not self._requests.allow(source_key(source)):
+        if not self._requests.allow(source_budget_key(source)):
             self.dropped += 1
             debug_event("stun refused rate", peer=source)
             return True

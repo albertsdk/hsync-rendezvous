@@ -28,6 +28,7 @@ Consumers: ``hsync_rendezvous.server`` (connection guard), ``hsync_rendezvous.co
 from __future__ import annotations
 
 import time
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Literal, get_args
 
@@ -99,65 +100,49 @@ def _prom_escape(value: str) -> str:
     return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 
 
-def _render_labelled_counter(
-    name: str,
-    help_text: str,
-    label: str,
-    counts: dict[str, int],
-    values: tuple[str, ...],
+def _family(
+    kind: str, name: str, help_text: str, series: Iterable[tuple[str, object]]
 ) -> list[str]:
-    """Prometheus lines for one counter family with a closed label set.
+    """Prometheus lines for one metric family: HELP, TYPE, then one line per series.
+
+    ``series`` yields ``(labels, value)``; ``labels`` is the rendered
+    ``{k="v"}`` set, or ``""`` for an unlabelled metric.
+    """
+    lines = [f"# HELP {name} {help_text}", f"# TYPE {name} {kind}"]
+    lines.extend(f"{name}{labels} {value}" for labels, value in series)
+    return lines
+
+
+def _closed_counter(
+    name: str, help_text: str, label: str, counts: dict[str, int], values: tuple[str, ...]
+) -> list[str]:
+    """A counter family over a closed label set.
 
     Every value is always rendered, so a scrape never loses a series because it
     has not been hit yet on this process (a dashboard or alert depends on it).
     """
-    lines = [f"# HELP {name} {help_text}", f"# TYPE {name} counter"]
-    lines.extend(f'{name}{{{label}="{value}"}} {counts.get(value, 0)}' for value in values)
-    return lines
-
-
-def _render_connection_lines(stats: NodeStats) -> list[str]:
-    """Prometheus lines for the connection families, labelled by transport.
-
-    Each family is emitted once (HELP + TYPE) with one series per transport, so a
-    QUIC-only or TCP-only node still yields both series and a scrape never loses
-    a series depending on which transport is enabled.
-    """
-    families = (
-        (
-            "gauge",
-            "hsync_rendezvous_connections_current",
-            "Open connections by transport.",
-            lambda transport: stats.transport_connections_current.get(transport, 0),
-        ),
-        (
-            "gauge",
-            "hsync_rendezvous_connections_peak",
-            "Highest open-connection level by transport.",
-            lambda transport: stats.transport_connections_peak.get(transport, 0),
-        ),
-        (
-            "gauge",
-            "hsync_rendezvous_connections_peak_timestamp_seconds",
-            "When the per-transport peak was reached.",
-            lambda transport: f"{stats.transport_connections_peak_at.get(transport, 0.0):.3f}",
-        ),
-        (
-            "counter",
-            "hsync_rendezvous_connections_total",
-            "Admitted connections by transport.",
-            lambda transport: stats.transport_connections_total.get(transport, 0),
-        ),
+    return _family(
+        "counter",
+        name,
+        help_text,
+        ((f'{{{label}="{value}"}}', counts.get(value, 0)) for value in values),
     )
-    lines: list[str] = []
-    for kind, name, help_text, value_of in families:
-        lines.append(f"# HELP {name} {help_text}")
-        lines.append(f"# TYPE {name} {kind}")
-        lines.extend(
-            f'{name}{{transport="{transport}"}} {value_of(transport)}'
-            for transport in CONNECTION_TRANSPORTS
-        )
-    return lines
+
+
+def _per_transport(
+    kind: str, name: str, help_text: str, value_of: Callable[[str], object]
+) -> list[str]:
+    """A family with one series per transport, both always rendered.
+
+    A QUIC-only or TCP-only node still yields both series, so a scrape never
+    loses a series depending on which transport is enabled.
+    """
+    return _family(
+        kind,
+        name,
+        help_text,
+        ((f'{{transport="{t}"}}', value_of(t)) for t in CONNECTION_TRANSPORTS),
+    )
 
 
 @dataclass(slots=True)
@@ -172,7 +157,6 @@ class NodeStats:
     started_at: float = field(default_factory=time.time)
     connections_current: int = 0
     connections_peak: int = 0
-    connections_total: int = 0
     # Per-transport open-connection levels and their totals (closed set:
     # ``quic``/``tcp``). The ``connections_*`` fields above span both
     # transports; these feed the per-transport gauges. ``exempt`` (TCP relay
@@ -204,11 +188,9 @@ class NodeStats:
     drops: dict[str, int] = field(default_factory=lambda: dict.fromkeys(DROP_REASONS, 0))
     stats_write_errors: int = 0
 
-    def connections_changed(self, current: int, *, opened: bool = False) -> None:
-        """Record the open-connection level, ``opened`` on one admitted connection."""
+    def connections_changed(self, current: int) -> None:
+        """Record the open-connection level across both transports."""
         self.connections_current = current
-        if opened:
-            self.connections_total += 1
         self.connections_peak = max(self.connections_peak, current)
 
     def transport_connections_changed(
@@ -301,8 +283,35 @@ class NodeStats:
             "# TYPE hsync_rendezvous_build_info gauge",
             f'hsync_rendezvous_build_info{{version="{version}",protocol="{protocol}"}} 1',
         ]
-        lines.extend(_render_connection_lines(self))
-        metrics = (
+        current = self.transport_connections_current
+        peak = self.transport_connections_peak
+        peak_at = self.transport_connections_peak_at
+        total = self.transport_connections_total
+        lines += _per_transport(
+            "gauge",
+            "hsync_rendezvous_connections_current",
+            "Open connections by transport.",
+            lambda t: current.get(t, 0),
+        )
+        lines += _per_transport(
+            "gauge",
+            "hsync_rendezvous_connections_peak",
+            "Highest open-connection level by transport.",
+            lambda t: peak.get(t, 0),
+        )
+        lines += _per_transport(
+            "gauge",
+            "hsync_rendezvous_connections_peak_timestamp_seconds",
+            "When the per-transport peak was reached.",
+            lambda t: f"{peak_at.get(t, 0.0):.3f}",
+        )
+        lines += _per_transport(
+            "counter",
+            "hsync_rendezvous_connections_total",
+            "Admitted connections by transport.",
+            lambda t: total.get(t, 0),
+        )
+        scalars: tuple[tuple[str, str, str, object], ...] = (
             (
                 "gauge",
                 "hsync_rendezvous_start_time_seconds",
@@ -370,58 +379,40 @@ class NodeStats:
                 self.relay_bytes_total,
             ),
         )
-        lines.extend(
-            line
-            for kind, name, help_text, value in metrics
-            for line in (
-                f"# HELP {name} {help_text}",
-                f"# TYPE {name} {kind}",
-                f"{name} {value}",
-            )
+        for kind, name, help_text, value in scalars:
+            lines += _family(kind, name, help_text, (("", value),))
+        lines += _closed_counter(
+            "hsync_rendezvous_metrics_requests_total",
+            "Requests answered by /metrics.",
+            "outcome",
+            self.metrics_requests,
+            METRICS_OUTCOMES,
         )
-        lines.extend(
-            [
-                "# HELP hsync_rendezvous_metrics_requests_total Requests answered by /metrics.",
-                "# TYPE hsync_rendezvous_metrics_requests_total counter",
-            ]
+        lines += _closed_counter(
+            "hsync_rendezvous_refusals_total",
+            "Refusal frames answered, by reason.",
+            "reason",
+            self.refusals,
+            REFUSAL_REASONS,
         )
-        lines.extend(
-            f'hsync_rendezvous_metrics_requests_total{{outcome="{outcome}"}} '
-            f"{self.metrics_requests[outcome]}"
-            for outcome in METRICS_OUTCOMES
+        lines += _closed_counter(
+            "hsync_rendezvous_limit_hits_total",
+            "Rate-limit refusals, by the budget that ran dry.",
+            "limiter",
+            self.limit_hits,
+            LIMITERS,
         )
-        lines.extend(
-            _render_labelled_counter(
-                "hsync_rendezvous_refusals_total",
-                "Refusal frames answered, by reason.",
-                "reason",
-                self.refusals,
-                REFUSAL_REASONS,
-            )
+        lines += _closed_counter(
+            "hsync_rendezvous_drops_total",
+            "Frames dropped without a reply, by reason.",
+            "reason",
+            self.drops,
+            DROP_REASONS,
         )
-        lines.extend(
-            _render_labelled_counter(
-                "hsync_rendezvous_limit_hits_total",
-                "Rate-limit refusals, by the budget that ran dry.",
-                "limiter",
-                self.limit_hits,
-                LIMITERS,
-            )
-        )
-        lines.extend(
-            _render_labelled_counter(
-                "hsync_rendezvous_drops_total",
-                "Frames dropped without a reply, by reason.",
-                "reason",
-                self.drops,
-                DROP_REASONS,
-            )
-        )
-        lines.extend(
-            (
-                "# HELP hsync_rendezvous_stats_write_errors_total Failed stats-file writes.",
-                "# TYPE hsync_rendezvous_stats_write_errors_total counter",
-                f"hsync_rendezvous_stats_write_errors_total {self.stats_write_errors}",
-            )
+        lines += _family(
+            "counter",
+            "hsync_rendezvous_stats_write_errors_total",
+            "Failed stats-file writes.",
+            (("", self.stats_write_errors),),
         )
         return "\n".join(lines) + "\n"

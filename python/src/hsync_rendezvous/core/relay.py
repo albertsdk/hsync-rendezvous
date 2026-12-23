@@ -37,41 +37,35 @@ import asyncio
 import secrets
 import time
 
+from hsync_common.net import source_budget_key
 from hsync_common.protocol.rendezvous import (
     RdvError,
     RdvRelayAttach,
     RdvRelayConnect,
     RdvRelayListen,
 )
+from hsync_common.streams import close_writer
 
 from hsync_rendezvous.core.diagnostics import debug_event, debug_log
 from hsync_rendezvous.core.limits import FRAME_READ_TIMEOUT
 from hsync_rendezvous.core.relay_shaper import RelayShaper
 from hsync_rendezvous.core.relay_state import (
-    Listener as _Listener,
+    Listener,
+    Pending,
+    PrefixedReader,
+    RelayHandoff,
+    RelayQuotas,
 )
-from hsync_rendezvous.core.relay_state import (
-    Pending as _Pending,
-)
-from hsync_rendezvous.core.relay_state import (
-    PrefixedReader as PrefixedReader,
-)
-from hsync_rendezvous.core.relay_state import (
-    RelayHandoff as RelayHandoff,
-)
-from hsync_rendezvous.core.relay_state import (
-    RelayQuotas as RelayQuotas,
-)
-from hsync_rendezvous.core.source import source_key
 from hsync_rendezvous.core.stats import NodeStats
 from hsync_rendezvous.protocol.framing import FrameTooLarge, read_ndjson
-from hsync_rendezvous.protocol.relay_wire import close_writer as _close
-from hsync_rendezvous.protocol.relay_wire import incoming_frame as _incoming
-from hsync_rendezvous.protocol.relay_wire import is_ping as _is_ping
-from hsync_rendezvous.protocol.relay_wire import listening_frame as _listening
-from hsync_rendezvous.protocol.relay_wire import ok_frame as _ok
-from hsync_rendezvous.protocol.relay_wire import refuse as _refuse
-from hsync_rendezvous.protocol.relay_wire import terminate as _line
+from hsync_rendezvous.protocol.relay_wire import (
+    incoming_line,
+    is_ping,
+    listening_line,
+    ok_line,
+    refuse,
+    write_line,
+)
 from hsync_rendezvous.protocol.streams import AdmissionHandle, ByteReader, ByteWriter
 
 __all__ = [
@@ -102,17 +96,11 @@ RELAY_ID_BYTES = 16
 _CONTROL_FRAME_BYTES = 1024
 
 
-async def _write_line(writer: ByteWriter, payload: bytes) -> None:
-    """Write one relay control line and flush it."""
-    writer.write(payload)
-    await writer.drain()
-
-
-def _close_session(session: _Pending) -> None:
+def _close_session(session: Pending) -> None:
     """Close a pending session's dialer, and its acceptor when one attached."""
-    _close(session.dialer_writer)
+    close_writer(session.dialer_writer)
     if session.acceptor is not None:
-        _close(session.acceptor[1])
+        close_writer(session.acceptor[1])
 
 
 class RelayRegistry:
@@ -136,8 +124,8 @@ class RelayRegistry:
         self._ttl = ttl
         # Keyed like the routing record a listener belongs to, so the ownership
         # check in the handler and the registry slot can never disagree.
-        self._listeners: dict[tuple[str, str, str | None], _Listener] = {}
-        self._pending: dict[str, _Pending] = {}
+        self._listeners: dict[tuple[str, str, str | None], Listener] = {}
+        self._pending: dict[str, Pending] = {}
         self._sessions = 0
         self._per_ip: dict[str, int] = {}
         self._per_bucket: dict[str, int] = {}
@@ -178,7 +166,7 @@ class RelayRegistry:
         streams share the listener's one connection and are never charged.
         """
         if not handoff.authorized:
-            _close(writer)
+            close_writer(writer)
             return
         model = handoff.model
         if isinstance(model, RdvRelayListen):
@@ -207,8 +195,8 @@ class RelayRegistry:
             # A reconnecting peer replaces its own listener: the previous control
             # stream belongs to a connection that is going away.
             self._listeners.pop(key, None)
-            _close(previous.writer)
-        listener = _Listener(
+            close_writer(previous.writer)
+        listener = Listener(
             cid=model.cid,
             bucket=model.bucket,
             group=model.group,
@@ -218,7 +206,7 @@ class RelayRegistry:
         self._listeners[key] = listener
         debug_event("relay listener open", cid=model.cid, bucket=model.bucket)
         try:
-            await _write_line(writer, _line(_listening(ttl=self._ttl)))
+            await write_line(writer, listening_line(ttl=self._ttl))
             pending = bytearray()
             while True:
                 try:
@@ -235,7 +223,7 @@ class RelayRegistry:
                     return
                 if raw is None:
                     return
-                if not _is_ping(raw, model.cid, model.bucket):
+                if not is_ping(raw, model.cid, model.bucket):
                     # The control stream carries only keepalives, so anything
                     # else is a protocol violation: drop the listener.
                     return
@@ -245,14 +233,14 @@ class RelayRegistry:
             if self._listeners.get(key) is listener:
                 self._listeners.pop(key, None)
             debug_event("relay listener close", cid=model.cid, bucket=model.bucket)
-            _close(writer)
+            close_writer(writer)
 
     # -- requester -------------------------------------------------------------
 
     async def _deny(self, writer: ByteWriter, error: RdvError) -> None:
         """Answer one relay refusal and count it (aggregate only, never a peer)."""
         self.stats.refusal(error)
-        await _refuse(writer, error)
+        await refuse(writer, error)
 
     async def _connect(
         self,
@@ -267,12 +255,12 @@ class RelayRegistry:
         if listener is None:
             await self._deny(writer, "relay_unavailable")
             return
-        source = source_key(peer_ip)
+        source = source_budget_key(peer_ip)
         if not self._admit(source, model.bucket):
             await self._deny(writer, "overloaded")
             return
         relay_id = secrets.token_hex(RELAY_ID_BYTES)
-        session = _Pending(
+        session = Pending(
             listener=listener,
             dialer_cid=model.cid,
             dialer_source=source,
@@ -281,23 +269,20 @@ class RelayRegistry:
             bucket=model.bucket,
         )
         self._pending[relay_id] = session
-        listener.sessions += 1
         try:
             try:
-                await _write_line(
+                await write_line(
                     listener.writer,
-                    _line(
-                        _incoming(
-                            relay_id=relay_id,
-                            cid=model.cid,
-                            expires_in=max(1, int(self._attach_timeout)),
-                        )
+                    incoming_line(
+                        relay_id=relay_id,
+                        cid=model.cid,
+                        expires_in=max(1, int(self._attach_timeout)),
                     ),
                 )
             except (ConnectionError, TimeoutError, OSError):
                 await self._deny(writer, "relay_unavailable")
                 return
-            await _write_line(writer, _line(_ok(relay_id)))
+            await write_line(writer, ok_line(relay_id))
             try:
                 await asyncio.wait_for(session.attached.wait(), self._attach_timeout)
             except TimeoutError:
@@ -309,7 +294,6 @@ class RelayRegistry:
         finally:
             self._pending.pop(relay_id, None)
             session.done.set()
-            listener.sessions = max(0, listener.sessions - 1)
             self._release(session)
             _close_session(session)
 
@@ -336,7 +320,7 @@ class RelayRegistry:
             # Unmatched, foreign or duplicate attach: the stream closes with no
             # frame, so it is a counted drop rather than a wire refusal.
             self.stats.drop("relay_attach_refused")
-            _close(writer)
+            close_writer(writer)
             return
         # The attach matched a pending session, so this connection is bounded by
         # the relay session quotas that admitted it (global, per bucket, per
@@ -355,7 +339,7 @@ class RelayRegistry:
 
     # -- pump ------------------------------------------------------------------
 
-    async def _pump(self, session: _Pending) -> None:
+    async def _pump(self, session: Pending) -> None:
         """Forward bytes both ways until one direction ends or a bound trips."""
         acceptor = session.acceptor
         if acceptor is None:
@@ -397,7 +381,7 @@ class RelayRegistry:
                 bytes=session.bytes,
             )
 
-    async def _idle_watch(self, session: _Pending) -> None:
+    async def _idle_watch(self, session: Pending) -> None:
         """Close the session once it stays silent past the idle timeout.
 
         One wake-up per (estimated) expiry instead of a ``wait_for`` timer per
@@ -418,7 +402,7 @@ class RelayRegistry:
         except asyncio.CancelledError:
             return
 
-    async def _forward(self, session: _Pending, reader: ByteReader, writer: ByteWriter) -> None:
+    async def _forward(self, session: Pending, reader: ByteReader, writer: ByteWriter) -> None:
         """Copy one direction, enforcing the byte bounds.
 
         No per-chunk timer: ``reader.read`` returns immediately when the
@@ -472,7 +456,7 @@ class RelayRegistry:
         self._per_bucket[bucket] = self._per_bucket.get(bucket, 0) + 1
         return True
 
-    def _release(self, session: _Pending) -> None:
+    def _release(self, session: Pending) -> None:
         """Return the reserved session slot exactly once per session."""
         if not session.reserved:
             return
@@ -495,6 +479,6 @@ class RelayRegistry:
             _close_session(session)
         self._pending.clear()
         for listener in list(self._listeners.values()):
-            _close(listener.writer)
+            close_writer(listener.writer)
         self._listeners.clear()
         debug_log("relay registry closed")

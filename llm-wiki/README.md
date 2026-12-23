@@ -55,7 +55,7 @@ fails on any reference or relative link that no longer resolves.
    a stranger. Ownership follows liveness (`RoutingTable.get` is active-only).
    Ref: `python/src/hsync_rendezvous/core/handler.py::RendezvousHandler._may_replace`.
 7. **Per-source budgets** key on the IPv4 address or IPv6 /64
-   (`python/src/hsync_rendezvous/core/source.py::source_key`); ownership keeps the
+   (`hsync-common/hsync_common/net.py::source_budget_key`); ownership keeps the
    exact address. Every limiter is per source, never a shared per-bucket budget.
 8. **Zero backward compatibility.** Breaking the wire contract bumps the
    mandatory `protocol_version` and updates models, mirrors, spec, every

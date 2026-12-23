@@ -42,9 +42,10 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_REPO_ROOT / "python" / "src"))
 sys.path.insert(0, str(_REPO_ROOT / "tests"))
 
-from common import add_json_out, make_cid, make_cids, proc_rss_mb
+from common import add_json_out, make_cid, make_cids
 from harness import (
     RdvClient,
+    proc_rss_mb,
     register_frame,
     start_rendezvous,
     terminate,

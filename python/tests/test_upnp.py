@@ -326,6 +326,31 @@ def test_upnp_manager_requests_a_finite_lease(monkeypatch: object) -> None:
     assert captured["protocols"] == ["UDP", "TCP"]
 
 
+def test_upnp_manager_rediscovers_when_the_cached_igd_refuses(monkeypatch: object) -> None:
+    """Regression: a refresh refused by the cached IGD retried that IGD forever.
+
+    After a router reboot the gateway may answer on a new control URL; the
+    manager must drop the stale service and map on the one discovery finds.
+    """
+    import hsync_rendezvous.upnp as upnp_mod
+
+    moved = IgdService(control_url="http://192.168.1.1:5001/ctl/IPConn", local_ip="192.168.1.10")
+    mapped: list[str] = []
+
+    def fake_add(service, *, protocol="UDP", **_kw):
+        if service is SERVICE:
+            raise UpnpError("AddPortMapping failed: Connection refused")
+        mapped.append(protocol)
+
+    monkeypatch.setattr(upnp_mod, "discover_igd", lambda *a, **k: moved)
+    monkeypatch.setattr(upnp_mod, "add_port_mapping", fake_add)
+    manager = upnp_mod.UpnpManager(443)
+    manager._active = SERVICE
+    manager._ensure_mapped()
+    assert manager._active is moved
+    assert mapped == ["UDP", "TCP"]
+
+
 @pytest.mark.asyncio
 async def test_upnp_manager_close_removes_the_mapping(monkeypatch: object) -> None:
     import hsync_rendezvous.upnp as upnp_mod

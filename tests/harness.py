@@ -558,9 +558,7 @@ def terminate(handle: RendezvousProc) -> None:
 def proc_rss_mb(pid: int) -> float:
     """Resident set size of ``pid`` in MiB (Linux ``/proc``); ``-1.0`` if unavailable.
 
-    Mirrors ``bench/common.proc_rss_mb``; kept here as well so the test harness
-    has no dependency on the stdlib-only benchmark helper and can run on any
-    checkout. Used by the stress suite's leak bound.
+    Used by the stress suite's leak bound and by the soak/memory benchmarks.
     """
     try:
         status = (Path("/proc") / str(pid) / "status").read_text(encoding="utf-8")

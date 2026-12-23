@@ -20,6 +20,7 @@ from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.connection import QuicConnection
 from aioquic.quic.events import ConnectionTerminated, QuicEvent
 from hsync_common.protocol.rendezvous import RDV_ALPN, RDV_IDLE_TIMEOUT
+from hsync_common.streams import close_writer
 
 from hsync_rendezvous.core.diagnostics import debug_event
 from hsync_rendezvous.core.guard import ConnectionGuard
@@ -144,8 +145,7 @@ class RendezvousQuicProtocol(QuicConnectionProtocol):
             and self.guard is not None
         ):
             self.admitted_on_guard = False
-            ip = self.peer_addr[0] if self.peer_addr is not None else "0.0.0.0"
-            self.guard.release(ip, transport="quic")
+            self.guard.release(self._observed_peer()[0], transport="quic")
         super().quic_event_received(event)
 
     def _observed_peer(self) -> tuple[str, int]:
@@ -195,8 +195,7 @@ class RendezvousQuicProtocol(QuicConnectionProtocol):
             debug_event("session close", peer=f"{peer_ip}:{peer_port}")
             if relay_stream:
                 self._relay_streams = max(0, self._relay_streams - 1)
-            if not writer.is_closing():
-                writer.close()
+            close_writer(writer)
 
 
 def protocol_factory(

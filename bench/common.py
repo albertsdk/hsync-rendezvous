@@ -31,7 +31,6 @@ __all__ = [
     "percentile",
     "print_table",
     "proc_cpu_seconds",
-    "proc_rss_mb",
     "timed_query",
 ]
 
@@ -181,18 +180,6 @@ def proc_cpu_seconds(pid: int) -> float | None:
     if len(tokens) < 13:
         return None
     return (int(tokens[11]) + int(tokens[12])) / _CLK_TCK
-
-
-def proc_rss_mb(pid: int) -> float:
-    """Resident set size of ``pid`` in MiB (Linux /proc); ``-1.0`` if unavailable."""
-    try:
-        status = (Path("/proc") / str(pid) / "status").read_text(encoding="utf-8")
-    except OSError:
-        return -1.0
-    for line in status.splitlines():
-        if line.startswith("VmRSS:"):
-            return int(line.split()[1]) / 1024.0
-    return -1.0
 
 
 def cpu_percent(

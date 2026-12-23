@@ -25,7 +25,7 @@ from typing import Any, NoReturn
 import typer
 from hsync_common import ssl_utils
 from hsync_common.constants import RDV_DEFAULT_PORT, RDV_PORT_SET
-from hsync_common.endpoint import parse_host_port, parse_port_list
+from hsync_common.endpoint import build_url, parse_host_port, parse_port_list
 from hsync_common.net import is_loopback_host
 from hsync_common.path_validation import is_valid_bucket_name
 from hsync_common.protocol.rest import REST_METRICS_PATH
@@ -37,18 +37,10 @@ from hsync_rendezvous.binding import (
     BindError,
     BoundServer,
     ReadyFileError,
-)
-from hsync_rendezvous.binding import (
-    bind_error_message as _bind_error_message,
-)
-from hsync_rendezvous.binding import (
-    bind_transport as _bind_transport,
-)
-from hsync_rendezvous.binding import (
-    errno_from as _errno_from,
-)
-from hsync_rendezvous.binding import (
-    ready_file_error_message as _ready_file_error_message,
+    bind_error_message,
+    bind_transport,
+    errno_from,
+    ready_file_error_message,
 )
 from hsync_rendezvous.core.diagnostics import configure_debug, debug_log, error_event, warn_event
 from hsync_rendezvous.core.handler import (
@@ -58,22 +50,12 @@ from hsync_rendezvous.core.handler import (
 from hsync_rendezvous.core.resources import ResourceLimits
 from hsync_rendezvous.core.stats import NodeStats
 from hsync_rendezvous.lifecycle import (
-    prune_loop as _prune_loop,
-)
-from hsync_rendezvous.lifecycle import (
-    remove_ready_file as _remove_ready_file,
-)
-from hsync_rendezvous.lifecycle import (
-    restart_loop as _restart_loop,
-)
-from hsync_rendezvous.lifecycle import (
-    stats_loop as _stats_loop,
-)
-from hsync_rendezvous.lifecycle import (
-    watchdog_loop as _watchdog_loop,
-)
-from hsync_rendezvous.lifecycle import (
-    write_ready_file as _write_ready_file,
+    prune_loop,
+    remove_ready_file,
+    restart_loop,
+    stats_loop,
+    watchdog_loop,
+    write_ready_file,
 )
 from hsync_rendezvous.metrics import MetricsEndpoint, MetricsServer
 from hsync_rendezvous.privileges import give_to_directory_owner
@@ -276,6 +258,10 @@ class _NodePlan:
     stats_file: str | None
     stats_interval: float
 
+    def transports(self, udp_name: str, tcp_name: str) -> tuple[str, ...]:
+        """The enabled transports, named ``udp_name``/``tcp_name`` (in that order)."""
+        return tuple(name for name, on in ((udp_name, self.udp), (tcp_name, self.tcp)) if on)
+
 
 def _startup_banner(
     plan: _NodePlan,
@@ -301,9 +287,7 @@ def _startup_banner(
         if len(plan.ports) == 1
         else ""
     )
-    transport_label = "+".join(
-        name for name, enabled in (("QUIC/UDP", plan.udp), ("TLS/TCP", plan.tcp)) if enabled
-    )
+    transport_label = "+".join(plan.transports("QUIC/UDP", "TLS/TCP"))
     limits = plan.limits
     return (
         f"hsync-rendezvous {__version__} — rdv/1, no-log, in-memory\n"
@@ -689,11 +673,11 @@ def run(
     except (KeyboardInterrupt, asyncio.CancelledError):
         pass  # graceful shutdown: transport closed in _async_main's finally
     except BindError as exc:
-        typer.echo(_bind_error_message(exc), err=True)
+        typer.echo(bind_error_message(exc), err=True)
         raise typer.Exit(code=3) from exc
     except ReadyFileError as exc:
         error_event("readiness file not writable", path=exc.path, reason=exc.reason)
-        typer.echo(_ready_file_error_message(exc), err=True)
+        typer.echo(ready_file_error_message(exc), err=True)
         raise typer.Exit(code=4) from exc
 
 
@@ -761,6 +745,11 @@ def identity_rotate(
     )
 
 
+_BIND_ADVICE = (
+    "Check --listen-host/--listen-port; ports below 1024 need root or CAP_NET_BIND_SERVICE."
+)
+
+
 async def _bind_transports(
     *,
     host: str,
@@ -778,15 +767,13 @@ async def _bind_transports(
             "udp",
             udp,
             "the QUIC/UDP listener",
-            "Check --listen-host/--listen-port; ports below 1024 need "
-            "root or CAP_NET_BIND_SERVICE.",
+            _BIND_ADVICE,
         ),
         (
             "tcp",
             tcp,
             "the TLS/TCP listener",
-            "Check --listen-host/--listen-port; ports below 1024 need "
-            "root or CAP_NET_BIND_SERVICE. TCP 443 may already be held by a "
+            f"{_BIND_ADVICE} TCP 443 may already be held by a "
             "co-hosted HTTPS server — run the node QUIC-only with --no-tcp.",
         ),
     )
@@ -797,7 +784,7 @@ async def _bind_transports(
     for proto, enabled, what, bind_advice in specs:
         if not enabled:
             continue
-        new_servers, new_ports, resolved_identity, failure = await _bind_transport(
+        new_servers, new_ports, resolved_identity, failure = await bind_transport(
             proto=proto,
             host=host,
             ports=ports,
@@ -829,35 +816,31 @@ def _start_background_tasks(
     what started before a failure.
     """
     tasks.append(
-        asyncio.create_task(_restart_loop("prune", lambda: _prune_loop(handler, connection_guard)))
+        asyncio.create_task(restart_loop("prune", lambda: prune_loop(handler, connection_guard)))
     )
     if plan.stats_file is not None or notify_available():
         tasks.append(
             asyncio.create_task(
-                _restart_loop(
+                restart_loop(
                     "stats",
-                    lambda: _stats_loop(plan.stats, plan.stats_file, plan.stats_interval),
+                    lambda: stats_loop(plan.stats, plan.stats_file, plan.stats_interval),
                 )
             )
         )
     watchdog = watchdog_interval()
     if watchdog is not None:
-        tasks.append(
-            asyncio.create_task(_restart_loop("watchdog", lambda: _watchdog_loop(watchdog)))
-        )
+        tasks.append(asyncio.create_task(restart_loop("watchdog", lambda: watchdog_loop(watchdog))))
     if plan.upnp:
         # One mapping per (bound port, enabled transport): every offered door
         # must also be mapped on the router, not just the first. A client may
         # reach the node on any of them (e.g. 53 when its egress firewall
         # blocks UDP 443), so a single mapping would leave the extra doors
         # unreachable from the WAN. A disabled transport is never mapped.
-        mapping_protocols = tuple(
-            name for name, enabled in (("UDP", plan.udp), ("TCP", plan.tcp)) if enabled
-        )
+        mapping_protocols = plan.transports("UDP", "TCP")
         for port in bound_ports:
             manager = UpnpManager(port, protocols=mapping_protocols)
             upnp_managers.append(manager)
-            tasks.append(asyncio.create_task(_restart_loop("upnp", partial(manager.run))))
+            tasks.append(asyncio.create_task(restart_loop("upnp", partial(manager.run))))
 
 
 async def _start_metrics(endpoint: MetricsEndpoint, stats: NodeStats) -> MetricsServer:
@@ -868,7 +851,7 @@ async def _start_metrics(endpoint: MetricsEndpoint, stats: NodeStats) -> Metrics
         raise BindError(
             endpoint.host,
             endpoint.port,
-            _errno_from(exc),
+            errno_from(exc),
             what="the metrics listener",
             port_flag="--metrics-port <PORT>",
             port_example="--metrics-port 9001",
@@ -928,7 +911,7 @@ async def _async_main(handler: RendezvousHandler, plan: _NodePlan) -> None:
             # while the endpoint the operator asked for is unreachable.
             metrics_server = await _start_metrics(plan.metrics, plan.stats)
         if plan.ready_file:
-            _write_ready_file(plan.ready_file)
+            write_ready_file(plan.ready_file)
             ready_written = True
             debug_log(f"readiness written to {plan.ready_file}")
 
@@ -957,7 +940,7 @@ async def _async_main(handler: RendezvousHandler, plan: _NodePlan) -> None:
         for manager in upnp_managers:
             await manager.close()
         if ready_written and plan.ready_file:
-            _remove_ready_file(plan.ready_file)
+            remove_ready_file(plan.ready_file)
 
 
 def _resolve_metrics(
@@ -998,8 +981,8 @@ def _metrics_display(endpoint: MetricsEndpoint | None) -> str:
     """One banner line for the metrics endpoint (never the token)."""
     if endpoint is None:
         return "off"
-    host = f"[{endpoint.host}]" if ":" in endpoint.host else endpoint.host
-    return f"http://{host}:{endpoint.port}{REST_METRICS_PATH} (loopback, Bearer token)"
+    url = build_url("http", endpoint.host, endpoint.port, REST_METRICS_PATH)
+    return f"{url} (loopback, Bearer token)"
 
 
 def _relay_display(enabled: bool, bandwidth_kib: int, session_bytes: int, idle_s: int) -> str:
@@ -1030,26 +1013,15 @@ def _resolve_protected_buckets(cli_values: Sequence[str]) -> list[str]:
     SSOT as the keys file, order is preserved and duplicates are dropped; an empty
     value means no protected buckets (open).
     """
-    source = list(cli_values) if cli_values else []
-    if not source:
-        source = [
-            token
-            for token in re.split(r"[,\s]+", os.environ.get(_DEFAULT_PROTECTED_BUCKETS_ENV, ""))
-            if token
-        ]
-    protected: list[str] = []
-    for token in source:
-        bucket = token.strip()
-        if not bucket:
-            continue
+    source = cli_values or re.split(r"[,\s]+", os.environ.get(_DEFAULT_PROTECTED_BUCKETS_ENV, ""))
+    buckets = [token.strip() for token in source if token.strip()]
+    for bucket in buckets:
         if not is_valid_bucket_name(bucket):
             raise RendezvousConfigError(
                 f"invalid protected bucket name {bucket!r} "
                 "(a canonical HSYNC bucket name is required)"
             )
-        if bucket not in protected:
-            protected.append(bucket)
-    return protected
+    return list(dict.fromkeys(buckets))
 
 
 def _uvloop_runner() -> Callable[..., Any] | None:

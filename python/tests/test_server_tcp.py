@@ -108,15 +108,15 @@ def test_guard_exempt_returns_admission_and_handshake_token() -> None:
     """``exempt`` undoes one admission (active slot + one handshake token)."""
     guard = ConnectionGuard(handshake_rate=0.001, handshake_burst=1, active_max=10)
     assert guard.admit("10.0.0.1", transport="tcp") is True
-    assert guard.transport_count("tcp") == 1
+    assert guard.total_count() == 1
     # The single burst token is spent: a second admission is refused.
     assert guard.admit("10.0.0.1", transport="tcp") is False
     # Exempting returns the slot AND the token, so the next admission succeeds.
     guard.exempt("10.0.0.1", transport="tcp")
     assert guard.open_count("10.0.0.1") == 0
-    assert guard.transport_count("tcp") == 0
+    assert guard.total_count() == 0
     assert guard.admit("10.0.0.1", transport="tcp") is True
-    assert guard.transport_count("tcp") == 1
+    assert guard.total_count() == 1
 
 
 def test_tcp_protocol_exempt_is_idempotent_and_blocks_release() -> None:
@@ -136,14 +136,14 @@ def test_tcp_protocol_exempt_is_idempotent_and_blocks_release() -> None:
     protocol.exempt()
     protocol.exempt()  # idempotent
     assert guard.open_count("10.0.0.1") == 0
-    assert guard.transport_count("tcp") == 0
+    assert guard.total_count() == 0
     assert guard.stats.connections_current == 1
 
     # The real close lowers the metric level without touching admission again
     # (already returned at exemption time).
     protocol._release()
     assert guard.open_count("10.0.0.1") == 0
-    assert guard.transport_count("tcp") == 0
+    assert guard.total_count() == 0
     assert guard.stats.connections_current == 0
 
 
@@ -250,7 +250,7 @@ async def test_admission_refused_before_handshake() -> None:
         )
         try:
             await asyncio.sleep(0.05)
-            assert guard.transport_count("tcp") == 1
+            assert guard.total_count() == 1
             with pytest.raises(OSError):
                 await asyncio.open_connection(
                     "127.0.0.1", port, ssl=context, server_hostname="127.0.0.1"
@@ -277,7 +277,7 @@ async def test_handshake_timeout_releases_admission(monkeypatch) -> None:
         reader, writer = await asyncio.open_connection("127.0.0.1", port)
         try:
             assert await asyncio.wait_for(reader.read(), 5.0) == b""
-            assert guard.transport_count("tcp") == 0  # admission returned
+            assert guard.total_count() == 0  # admission returned
         finally:
             writer.close()
     finally:
@@ -330,7 +330,7 @@ async def test_idle_connection_is_reaped(monkeypatch) -> None:
 async def _wait_tcp_count(guard: ConnectionGuard, expected: int, timeout: float = 5.0) -> bool:
     deadline = asyncio.get_running_loop().time() + timeout
     while asyncio.get_running_loop().time() < deadline:
-        if guard.transport_count("tcp") == expected:
+        if guard.total_count() == expected:
             return True
         await asyncio.sleep(0.02)
     return False

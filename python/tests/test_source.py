@@ -1,4 +1,4 @@
-"""Per-source accounting key and the read deadlines of the request phase."""
+"""Read deadlines of the request phase."""
 
 from __future__ import annotations
 
@@ -6,35 +6,13 @@ import asyncio
 import json
 import time
 
-import pytest
-
 from hsync_rendezvous.core.handler import RendezvousHandler
-from hsync_rendezvous.core.source import source_key
 from hsync_rendezvous.protocol.framing import read_ndjson
 from hsync_rendezvous.transport.session import serve_rdv_session
 
 CID = "A1b2C3d4E5f6G7h8I9j0K"
 FP = "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99"
 PEER = "2001:db8:1:2::10"
-
-
-@pytest.mark.parametrize(
-    ("ip", "key"),
-    [
-        ("203.0.113.7", "203.0.113.7"),
-        ("2001:db8:1:2::10", "2001:db8:1:2::/64"),
-        ("2001:db8:1:2:ffff:ffff:ffff:ffff", "2001:db8:1:2::/64"),
-        ("::ffff:203.0.113.7", "203.0.113.7"),
-        ("fe80::1%eth0", "fe80::/64"),
-        ("not-an-ip", "not-an-ip"),
-    ],
-)
-def test_source_key_is_the_ipv4_address_or_the_ipv6_slash_64(ip: str, key: str) -> None:
-    assert source_key(ip) == key
-
-
-def test_distinct_ipv6_networks_keep_distinct_keys() -> None:
-    assert source_key("2001:db8:1:2::1") != source_key("2001:db8:1:3::1")
 
 
 class _Writer:

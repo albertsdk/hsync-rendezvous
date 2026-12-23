@@ -62,7 +62,6 @@ class Listener:
     group: str | None
     peer_ip: str
     writer: ByteWriter
-    sessions: int = 0
 
 
 @dataclass(slots=True)

@@ -68,26 +68,18 @@ class IdentityError(RuntimeError):
     """The persistent identity file could not be loaded or written safely."""
 
 
-def _generate_identity(host: str, public_hosts: Sequence[str]) -> NodeIdentity:
-    """Build a fresh in-memory ECDSA P-256 identity (no disk writes).
+def make_identity(host: str = "0.0.0.0", *, public_hosts: Sequence[str] = ()) -> NodeIdentity:
+    """Build a fresh in-memory self-signed ECDSA P-256 identity (no disk writes).
 
-    One constructor for every path (`make_identity`, first-use creation,
-    rotation) so the subject, SANs and validity can never drift between them.
+    One constructor for every path (``run --ephemeral``, first-use creation,
+    rotation, tests) so the subject, SANs and validity can never drift between
+    them; the default run persists it via :func:`load_or_create_identity`.
     """
     cert, key = ssl_utils.generate_service_keypair(
         [x509.NameAttribute(NameOID.COMMON_NAME, "hsync-rendezvous")],
         _sans_for(host, public_hosts),
     )
     return NodeIdentity(certificate=cert, private_key=key)
-
-
-def make_identity(host: str = "0.0.0.0", *, public_hosts: Sequence[str] = ()) -> NodeIdentity:
-    """Build a fresh in-memory self-signed identity (no disk writes).
-
-    Used by ``run --ephemeral`` (read-only filesystems, throwaway nodes) and by
-    tests; the default run persists the identity via :func:`load_or_create_identity`.
-    """
-    return _generate_identity(host, public_hosts)
 
 
 def _warn_if_identity_dir_writable(identity_path: Path) -> None:
@@ -132,15 +124,10 @@ def load_or_create_identity(
     if identity_path.exists():
         return load_identity(identity_path)
 
-    identity = _generate_identity(host, public_hosts)
+    identity = make_identity(host, public_hosts=public_hosts)
     _warn_if_identity_dir_writable(identity_path)
     _atomic_write_identity(identity_path, identity)
     return identity
-
-
-def _san_names(certificate: x509.Certificate) -> list[str]:
-    """Return the DNS and IP SANs of *certificate* (shared helper)."""
-    return list(ssl_utils.identity_san_names(certificate))
 
 
 def rotation_hint(path: str | Path) -> str:
@@ -176,7 +163,9 @@ def rotate_identity(
     old_certificate, _ = _parse_identity_file(identity_path)
     # Keep every hostname the node was reachable under: a rotation that silently
     # dropped a SAN would break hostname-validating clients even with a valid pin.
-    identity = _generate_identity(host, [*_san_names(old_certificate), *public_hosts])
+    identity = make_identity(
+        host, public_hosts=[*ssl_utils.identity_san_names(old_certificate), *public_hosts]
+    )
     _atomic_write_identity(identity_path, identity)
     return identity
 

@@ -24,7 +24,6 @@ __all__ = [
     "BindError",
     "BoundServer",
     "ReadyFileError",
-    "bind_error",
     "bind_error_message",
     "bind_transport",
     "ready_file_error_message",
@@ -71,8 +70,13 @@ class ReadyFileError(Exception):
     def __init__(self, path: str, errno_value: int | None) -> None:
         self.path = path
         self.errno_value = errno_value
-        self.reason = os.strerror(errno_value) if errno_value is not None else "write failed"
+        self.reason = _strerror(errno_value, "write failed")
         super().__init__(f"cannot write the readiness file {path}: {self.reason}")
+
+
+def _strerror(errno_value: int | None, fallback: str) -> str:
+    """The OS message for ``errno_value``, or ``fallback`` when there is none."""
+    return os.strerror(errno_value) if errno_value is not None else fallback
 
 
 def errno_from(exc: BaseException) -> int | None:
@@ -99,12 +103,11 @@ def warn_bind_failures(failures: list[tuple[int, BaseException]], *, proto: str)
     still serves on the ports that are free.
     """
     for failed_port, failure in failures:
-        errno_value = errno_from(failure)
         warn_event(
             "listener port unavailable",
             port=failed_port,
             proto=proto,
-            reason=os.strerror(errno_value) if errno_value is not None else "bind failed",
+            reason=_strerror(errno_from(failure), "bind failed"),
         )
 
 
@@ -129,6 +132,7 @@ async def bind_transport(
     exit path. ``stun`` only applies to the UDP transport, whose listener answers
     binding requests on the same socket.
     """
+    new_servers: list[BoundServer]
     try:
         if proto == "udp":
             udp_servers, new_ports, resolved_identity, failures = await start_servers(
@@ -140,8 +144,7 @@ async def bind_transport(
                 connection_guard=connection_guard,
                 stun=stun,
             )
-            new_servers: list[BoundServer] = []
-            new_servers.extend(udp_servers)
+            new_servers = list(udp_servers)
         else:
             tcp_servers, new_ports, resolved_identity, failures = await start_tcp_servers(
                 host,
@@ -150,40 +153,23 @@ async def bind_transport(
                 identity=identity,
                 connection_guard=connection_guard,
             )
-            new_servers = []
-            new_servers.extend(tcp_servers)
+            new_servers = list(tcp_servers)
     except OSError as exc:
-        return (
-            [],
-            [],
-            identity,
-            bind_error(host, ports[0], exc, what=what, bind_advice=bind_advice),
+        failure = BindError(
+            host,
+            ports[0],
+            errno_from(exc),
+            what=what,
+            port_flag="--listen-port <PORT>",
+            port_example="--listen-port 8443",
+            bind_advice=bind_advice,
         )
+        return [], [], identity, failure
     # Best-effort: a requested port that could not bind (address in use, e.g. 53
     # held by the local resolver) is skipped with an always-on, peer-free warning
     # instead of failing the whole node.
     warn_bind_failures(failures, proto=proto)
     return new_servers, new_ports, resolved_identity, None
-
-
-def bind_error(
-    host: str,
-    port: int,
-    exc: BaseException,
-    *,
-    what: str,
-    bind_advice: str,
-) -> BindError:
-    """Build the exit-path :class:`BindError` for one failed transport bind."""
-    return BindError(
-        host,
-        port,
-        errno_from(exc),
-        what=what,
-        port_flag="--listen-port <PORT>",
-        port_example="--listen-port 8443",
-        bind_advice=bind_advice,
-    )
 
 
 def bind_error_message(exc: BindError) -> str:
@@ -209,7 +195,7 @@ def bind_error_message(exc: BindError) -> str:
             f"error: cannot bind {exc.what} on {target} — the address is not available.\n"
             "       --listen-host must be a local interface address, or 0.0.0.0 to listen on all of them."
         )
-    reason = os.strerror(exc.errno_value) if exc.errno_value is not None else "bind failed"
+    reason = _strerror(exc.errno_value, "bind failed")
     return f"error: cannot bind {exc.what} on {target}: {reason}.\n       {exc.bind_advice}"
 
 

@@ -23,7 +23,7 @@ All paths under `python/src/hsync_rendezvous/`.
 | Session | `transport/session.py::serve_rdv_session` | Transport-agnostic NDJSON request loop + relay hand-off; framing in `protocol/framing.py::read_ndjson` |
 | Handler | `core/handler.py::RendezvousHandler.handle` | Request state machine; reply bytes from `core/wire.py` |
 | Policies | `core/handler_policy.py::AuthorizationPolicy`, `RequestRateLimits` | Token gating; every per-source budget and its sizing rules |
-| State | `core/routing.py::RoutingTable`, `core/resources.py::ResourceLimits`, `core/source.py::source_key` | Bounded routing table; host-derived ceilings; accounting key |
+| State | `core/routing.py::RoutingTable`, `core/resources.py::ResourceLimits`, `hsync-common/hsync_common/net.py::source_budget_key` | Bounded routing table; host-derived ceilings; accounting key |
 | Guard | `core/guard.py::ConnectionGuard` | Per-IP handshake budget and connection caps, charged before any handshake work |
 | Relay | `core/relay.py::RelayRegistry`, `core/relay_shaper.py::RelayShaper`, `protocol/relay_wire.py` | Opaque byte relay between two peers; byte-rate shaping |
 | Observability | `core/stats.py::NodeStats`, `metrics.py::MetricsServer`, `core/diagnostics.py`, `lifecycle.py` | Peer-free aggregates; loopback `/metrics`; two stderr channels; supervised periodic duties |
