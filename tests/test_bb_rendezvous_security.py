@@ -528,16 +528,6 @@ def test_identity_file_permissions(rendezvous_factory, tmp_path) -> None:
     assert dir_mode == 0o700
 
 
-def test_ephemeral_writes_no_identity_file(rendezvous_factory, tmp_path) -> None:
-    # Given: a node started in ephemeral mode with an isolated XDG state dir
-    xdg = tmp_path / "xdg-state"
-    handle = rendezvous_factory(ephemeral=True, env_extra={"XDG_STATE_HOME": str(xdg)})
-    # When: the state dir is inspected after startup
-    # Then: nothing was written
-    assert handle.proc.poll() is None
-    assert not (xdg / "hsync").exists()
-
-
 @pytest.mark.asyncio
 async def test_control_char_group_cannot_forge_log_lines(rendezvous_factory, bucket, rng) -> None:
     """A group carrying control characters must not forge a second log line."""

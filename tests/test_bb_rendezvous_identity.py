@@ -46,8 +46,9 @@ def test_ephemeral_writes_no_identity_file(rendezvous_factory, tmp_path) -> None
     # Given: an isolated XDG state directory
     state = tmp_path / "xdg-state"
     # When: the node starts in ephemeral mode
-    rendezvous_factory(ephemeral=True, env_extra={"XDG_STATE_HOME": str(state)})
-    # Then: no identity file — not even the directory — was written
+    handle = rendezvous_factory(ephemeral=True, env_extra={"XDG_STATE_HOME": str(state)})
+    # Then: the node is actually running and no identity file/directory was written
+    assert handle.proc.poll() is None
     assert not (state / "hsync").exists()
 
 
