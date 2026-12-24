@@ -45,7 +45,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     POETRY_NO_INTERACTION=1
 
 # PyInstaller tooling + .deb packaging + native-extension build dependencies.
-# ``cryptography`` 50 publishes a manylinux_2_31_armv7l wheel (and manylinux2014
+# ``cryptography`` publishes a manylinux_2_31_armv7l wheel (and manylinux2014
 # x86_64/aarch64), so no source build is expected; the *-dev packages below remain
 # a fallback for a future pin without a wheel.
 RUN apt-get update && apt-get install -y --no-install-recommends \

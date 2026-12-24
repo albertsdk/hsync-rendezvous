@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Dependencies: cryptography 51 (OpenSSL 4.1 in the prebuilt
+  wheels) and zstandard 0.26 (zstd 1.6); the
+  compressed format stays compatible.
+
 ### Security
 
 - `relay_listen` requires a live `(cid, bucket, group)` record owned by the
