@@ -36,7 +36,7 @@ The suite is gated by `HSYNC_BB_RENDEZVOUS=1` and uses the Python virtualenv onl
 as a *test runner* (pytest + aioquic for the wire client):
 
 ```bash
-# from the workspace root (equivalent: make test-bb-rendezvous)
+# from the workspace root (make test-bb-rendezvous also runs the stress suite)
 cd hsync-rendezvous
 HSYNC_BB_RENDEZVOUS=1 python/.venv/bin/python -m pytest -q tests/
 ```
@@ -61,7 +61,8 @@ HSYNC_BB_RENDEZVOUS=1 HSYNC_BB_STRESS=1 python/.venv/bin/python -m pytest -q tes
 | `HSYNC_BB_RENDEZVOUS_STRESS_MAX_P99_MS` | 1000 | p99 latency budget for the mixed-load scenario |
 
 Without `HSYNC_BB_STRESS=1` the module is skipped, so the default suite stays
-fast.
+fast. The workspace target `make test-bb-rendezvous` (part of `make ci`) sets it;
+`make test-bb-rendezvous HSYNC_BB_STRESS=0` leaves the module out.
 
 ### Security probes (opt-in)
 
