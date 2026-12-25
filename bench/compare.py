@@ -3,37 +3,29 @@
 
 """Compare two benchmark runs and flag regressions over a noise floor.
 
-Every ``bench/bench_*.py`` script can dump its results as one JSON array via
-``--json-out`` (``bench_handler.py``, ``bench_quic.py``, ``soak.py``). This tool
-pairs two such inputs (a file, or a directory of ``*.json`` merged) by operation
-name and reports the per-operation delta — the language-neutral way to quantify a
-regression or the Python→C port, on the same metrics the tiers emit.
+Canonical copy: ``hsync-common/bench/compare.py``. The other repositories hold a
+byte-identical mirror: edit the canonical file, then run
+``hsync-common/scripts/sync_bench_mirrors.py``.
 
-Regression signal (robust to timer noise): an operation is flagged only when its
-**median** (``p50_ms``) grew by more than ``--threshold`` **and** its before-run
-mean sat at or above ``--min-mean-ms``. The noise floor exists because many
-handled operations are sub-microsecond; at that scale ``perf_counter``
+Every ``bench/bench_*.py`` script can dump its results as one JSON array via
+``--json-out``. This tool pairs two such inputs (a file, or a directory of
+``*.json`` merged) by operation name and reports the per-operation delta.
+
+Regression signal (robust to timer noise): an operation is flagged only when
+its **median** (``p50_ms``) grew by more than ``--threshold`` **and** its
+before-run mean sat at or above ``--min-mean-ms``. The noise floor exists
+because many operations are sub-microsecond; at that scale ``perf_counter``
 resolution alone can move the numbers by tens of percent, so a raw ratio is a
 false positive. Operations present in ``before`` but absent from ``after`` are
 always flagged (a removed scenario must never go unnoticed).
 
 The exit code is 1 when at least one regression is flagged, 0 otherwise, so the
 tool can gate a CI/PR check without being collected by pytest (it is dev
-tooling, not a test). It never imports ``hsync_rendezvous`` (language-neutral).
+tooling, not a test). It never imports an ``hsync_*`` package.
 
 Usage:
-    cd hsync-rendezvous
-
-    # L1 handler A/B (or L2/L3 with the same flags)
-    python/.venv/bin/python bench/bench_handler.py --count 2000 --json-out /tmp/h1.json
-    # ... apply a change ...
-    python/.venv/bin/python bench/bench_handler.py --count 2000 --json-out /tmp/h2.json
-    python/.venv/bin/python bench/compare.py /tmp/h1.json /tmp/h2.json
-
-    # Python build vs a different implementation (C), same tier + count
-    HSYNC_RENDEZVOUS_BIN=/path/to/c/binary \\
-        python/.venv/bin/python bench/bench_quic.py --json-out /tmp/c.json
-    python/.venv/bin/python bench/compare.py /tmp/py.json /tmp/c.json --threshold 1.15
+    python bench/compare.py /tmp/before /tmp/after
+    python bench/compare.py before.json after.json --threshold 1.15
 """
 
 from __future__ import annotations

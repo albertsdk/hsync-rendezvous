@@ -140,7 +140,7 @@ def _bench_query(table_size: int, limit: int, count: int) -> BenchResult:
         reply = handler.handle(query, peer_ip="10.0.0.9", peer_port=1111)
         assert reply is not None and b'"error":null' in reply, reply
 
-    return measure(f"query(table={table_size},limit={limit})", op, count=count)
+    return measure(f"query(table={table_size},limit={limit})", op, count=count, warmup=_WARMUP)
 
 
 def _bench_refresh(table_size: int, count: int) -> BenchResult:
@@ -157,7 +157,7 @@ def _bench_refresh(table_size: int, count: int) -> BenchResult:
         reply = handler.handle(refresh_raw, peer_ip=source, peer_port=_PEER_PORT)
         assert reply is not None and reply.startswith(_ACK_PREFIX), reply
 
-    return measure(f"refresh(table={table_size})", op, count=count)
+    return measure(f"refresh(table={table_size})", op, count=count, warmup=_WARMUP)
 
 
 def _bench_leave(count: int) -> BenchResult:

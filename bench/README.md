@@ -88,7 +88,10 @@ python/.venv/bin/python bench/compare.py /tmp/before.json /tmp/after.json
 
 ## Shared helpers
 
-- `bench/common.py` — deterministic CIDs, timing/stats and node-process CPU
+- `bench/measurement.py` — deterministic CIDs and timing/stats. Like
+  `bench/compare.py`, it mirrors the canonical copy in `hsync-common/bench`: edit
+  that one, then run `hsync-common/scripts/sync_bench_mirrors.py`.
+- `bench/common.py` — re-exports the measurement core and adds node-process CPU
   sampling (`proc_cpu_seconds` / `cpu_percent`, stdlib only); RSS sampling is
   `tests/harness.py::proc_rss_mb`.
 - `tests/harness.py` — wire frame builders, process lifecycle, QUIC and TLS/TCP
