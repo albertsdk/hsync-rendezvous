@@ -7,9 +7,9 @@
 # armv7 userspace, so RPM covers x86_64 + aarch64 only (armv7 stays on the
 # .deb armhf / rpi binaries).
 #
-# Rocky 9 AppStream ships CPython 3.14.8; the RPM must bundle the same 3.14.9
+# Rocky 9 AppStream ships an older CPython; the RPM must bundle the same 3.14.11
 # as the Docker image and the release binaries, so the builder installs the
-# pinned python-build-standalone 3.14.9 (glibc 2.17+ baseline, runs on Rocky
+# pinned python-build-standalone 3.14.11 (glibc 2.17+ baseline, runs on Rocky
 # 9/glibc 2.34) plus Poetry and rpm-build. Ready to:
 #   1. invoke PyInstaller on the project sources mounted at /repo
 #   2. assemble a .rpm with rpmbuild from a staged buildroot mounted at /pkg
@@ -51,16 +51,16 @@ RUN dnf -y install --setopt=install_weak_deps=False \
     && dnf clean all
 
 # Pin the exact interpreter used to build the bundle: python-build-standalone
-# release 20261021 ships CPython 3.14.9 for x86_64 and aarch64. The SHA256
+# release 20261215 ships CPython 3.14.11 for x86_64 and aarch64. The SHA256
 # pins the artifact so the build is reproducible.
-ARG PBS_RELEASE=20261021
+ARG PBS_RELEASE=20261215
 RUN set -eux; \
     case "${TARGETARCH}" in \
-        amd64) pbs_arch=x86_64;  sha=dfa4c5a40c47f338f41658017be550c72247c391e6bfb1fa4da03ebc8451abdf ;; \
-        arm64) pbs_arch=aarch64; sha=847895ba727440b012207bb0192282d7e182eb991ae5c7bb5c35c6a12a99e732 ;; \
+        amd64) pbs_arch=x86_64;  sha=a4077fcbc4043af06bde0e6739bacc660dcbacb52d39d0f69287031f6113d018 ;; \
+        arm64) pbs_arch=aarch64; sha=5426f31ae33f3ace9fed4fea4a381ba8d2592792778933de9e44ca20e2a1805c ;; \
         *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
-    asset="cpython-3.14.9+${PBS_RELEASE}-${pbs_arch}-unknown-linux-gnu-install_only.tar.gz"; \
+    asset="cpython-3.14.11+${PBS_RELEASE}-${pbs_arch}-unknown-linux-gnu-install_only.tar.gz"; \
     curl -fsSL --retry 3 -o /tmp/python.tar.gz \
         "https://github.com/astral-sh/python-build-standalone/releases/download/${PBS_RELEASE}/${asset}"; \
     echo "${sha}  /tmp/python.tar.gz" | sha256sum -c -; \

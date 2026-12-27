@@ -51,7 +51,7 @@ jobs:
           persist-credentials: false
 
       - uses: actions/setup-python@v7.1.0
-        with: { python-version: "3.13" }
+        with: { python-version: "3.14.11" }
 
       # A published version is immutable, so refuse a tag/version mismatch
       # before anything is built or uploaded.

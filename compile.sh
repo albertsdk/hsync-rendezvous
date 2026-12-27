@@ -108,7 +108,7 @@ readonly DEB_ALL_BUILDER_IMAGE_PREFIX="hsync-rendezvous-deb-builder"
 readonly OUTPUT_DIR="${OUTPUT_BASE}/${PLATFORM}"
 readonly BIN_EXT="$([[ "${OS_NAME}" == "windows" ]] && echo ".exe" || echo "")"
 readonly RPI_OUTPUT_DIR="${OUTPUT_BASE}/rpi"
-# The Debian builder image (Python 3.12 + Poetry + the armhf source-build
+# The Debian builder image (Python 3.14 + Poetry + the armhf source-build
 # toolchain) is reused for the Raspberry Pi cross-build, so no separate
 # Dockerfile is needed.
 readonly RPI_DOCKERFILE="${DEB_DIR}/Dockerfile.builder"
@@ -547,7 +547,7 @@ build_deb() {
 
 # Build .deb packages for all 3 Debian/Ubuntu architectures (amd64, arm64,
 # armhf) via Docker cross-builds — one build per arch (the builder base is the
-# multi-arch ``python:3.14.9-bookworm`` image (base glibc 2.36; the produced
+# multi-arch ``python:3.14.11-bookworm`` image (base glibc 2.36; the produced
 # package's measured floor is libc6 >= 2.35, so it runs on Ubuntu 22.04/24.04 LTS
 # and Debian 12+), selected via --platform):
 #   amd64 → linux/amd64
@@ -959,7 +959,7 @@ build_native() {
 # Build standalone executables for Raspberry Pi OS, one per supported
 # architecture: armhf (32-bit, armv7) and arm64 (64-bit, aarch64). PyInstaller
 # cannot cross-compile, so each binary is produced by running the selected
-# language's script inside an emulated python:3.14.9-bookworm container (Raspberry
+# language's script inside an emulated python:3.14.11-bookworm container (Raspberry
 # Pi OS Bookworm is Debian 12 / glibc 2.36; the produced binaries require
 # libc6 >= 2.35, so Bookworm runs them and Bullseye's 2.31 does not).
 #

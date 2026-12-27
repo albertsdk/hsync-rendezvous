@@ -50,7 +50,7 @@ jobs:
           path: hsync-common
           persist-credentials: false
       - uses: actions/setup-python@v7.1.0
-        with: { python-version: "3.14.9" }
+        with: { python-version: "3.14.11" }
       # Gate the markdown docs on valid relative links, including the cross-repo
       # pointers into the sibling hsync-common checkout (pure stdlib script).
       - name: Docs link-check
@@ -104,7 +104,7 @@ jobs:
           path: hsync-common
           persist-credentials: false
       - uses: actions/setup-python@v7.1.0
-        with: { python-version: "3.14.9" }
+        with: { python-version: "3.14.11" }
       - run: pipx install poetry==2.4.1
       - name: Determine version
         id: version

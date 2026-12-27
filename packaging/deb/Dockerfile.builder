@@ -2,8 +2,8 @@
 #
 # HSYNC Rendezvous — Linux builder image (amd64 / arm64 / armhf)
 #
-# Single-stage builder based on the official ``python:3.14.9-bookworm`` multi-arch
-# image (Debian 12, glibc 2.36, CPython 3.14.9 built ``--enable-shared``), plus
+# Single-stage builder based on the official ``python:3.14.11-bookworm`` multi-arch
+# image (Debian 12, glibc 2.36, CPython 3.14.11 built ``--enable-shared``), plus
 # Poetry and ``dpkg-dev``. It is ready to:
 #   1. invoke PyInstaller on the project sources mounted at /repo
 #   2. assemble a .deb package with dpkg-deb
@@ -24,12 +24,12 @@
 # Never published to any registry.
 
 # Base image and target platform are parametrised so the same Dockerfile
-# produces a builder for every CPU family. ``python:3.14.9-bookworm`` is a
+# produces a builder for every CPU family. ``python:3.14.11-bookworm`` is a
 # multi-arch manifest, so ``--platform`` alone selects the architecture:
 #   linux/amd64 → amd64
 #   linux/arm64 → arm64
 #   linux/arm/v7 → armhf (armv7)
-ARG BASE_IMAGE=python:3.14.9-bookworm
+ARG BASE_IMAGE=python:3.14.11-bookworm
 ARG TARGET_PLATFORM=linux/amd64
 
 FROM --platform=${TARGET_PLATFORM} ${BASE_IMAGE}
