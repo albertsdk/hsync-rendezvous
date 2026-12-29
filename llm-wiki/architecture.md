@@ -16,7 +16,7 @@ All paths under `python/src/hsync_rendezvous/`.
 | --- | --- | --- |
 | Process | `main.py::main`, `cli.py::run`, `cli.py::_async_main` | `--version` answered before importing the CLI stack; Typer app; startup config, listener binding, background duties, graceful teardown |
 | Assembly | `server.py::start_servers`, `server.py::start_tcp_servers` | Binds handler, identity and guard to every `(port, transport)`, best-effort per pair; re-exports the transport surface |
-| QUIC | `transport/quic.py::RendezvousQuicProtocol`, `RendezvousQuicServer` | RETRY, bounded windows, one session per bidi stream, relay stream classification on the first frame |
+| QUIC | `transport/quic.py::RendezvousQuicProtocol`, `RendezvousQuicServer`, `transport/quic_flow.py::QuicStream` | RETRY, admission, bounded streams, one session per bidi stream, relay stream classification on the first frame |
 | TCP | `transport/tcp.py::RendezvousTcpProtocol` | Admission before the handshake; one connection = one session |
 | TLS / identity | `transport/tls.py::build_tls_context`, `core/identity.py::load_or_create_identity` | ECDSA P-256 identity, ALPN `hsync-rdv/1`; key loaded without touching a filesystem path where possible |
 | STUN | `transport/stun.py::StunResponder` | Endpoint discovery on the QUIC socket, ahead of aioquic |
@@ -59,9 +59,11 @@ Order matters; each step exists for a reason:
 ## Invariants & gotchas
 
 ### Security and abuse bounds
-- **RETRY + `ConnectionGuard`** before handshake work: RETRY stops spoofed
+- **RETRY + `ConnectionGuard`** before any connection state: RETRY stops spoofed
   amplification, the guard stops real-IP handshake floods the node would otherwise
-  pay CPU/memory for; deployable bare, no firewall assumed (#43). The guard shares
+  pay CPU/memory for; `RendezvousQuicServer` admits an Initial before a
+  `QuicConnection` exists and drops a refused one in silence; deployable bare, no
+  firewall assumed (#43). The guard shares
   the `--no-rate-limit` seam (CLI-only, never a production option, #14).
 - **TCP admission before TLS**: `connection_made` charges the guard, pauses reading,
   then `loop.start_tls` — `start_server(ssl=...)` would race the already-buffered
@@ -70,8 +72,12 @@ Order matters; each step exists for a reason:
   budget only once `RelayRegistry._attach` matched it to a pending session
   (each attach is a new TCP connection); QUIC is never exempted (#78).
 - **Relay** is opaque (no TLS termination; peers' pins stay the identity proof),
-  quota-bounded (`--no-relay` = discovery-only), and listener-keyed by
-  `(cid, bucket, group)` so a stranger cannot take over a listener (#75, #92).
+  served to token-gated buckets unless opened, quota-bounded (`--no-relay` =
+  discovery-only), and listener-keyed by `(cid, bucket, group)` so a stranger
+  cannot take over a listener (#75, #92).
+- **QUIC memory** is bounded by the node's own streams (`transport/quic_flow.py`):
+  aioquic's asyncio streams grant credit on arrival and never pause a writer
+  (#94).
 - **STUN** is strict and per-source rate-limited: it is an unauthenticated
   amplification surface (#83).
 - **Frame-domain tightness** (`BucketToken`, `CONNECTED_MAX`, dialable hosts, full

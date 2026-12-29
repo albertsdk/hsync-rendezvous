@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import TypeVar
 
+from hsync_common.net import source_budget_key
 from hsync_common.protocol.rendezvous import BucketProto, RdvRegister, SyncDirection
 
 _T = TypeVar("_T")
@@ -240,6 +241,7 @@ class RoutingTable:
         max_records: int | None = None,
         max_records_per_group: int | None = None,
         max_records_per_bucket: int | None = None,
+        max_records_per_source: int | None = None,
     ) -> None:
         self._records: dict[tuple[str, str, str | None], PeerRecord] = {}
         self._by_group: _GroupIndex = {}
@@ -248,6 +250,9 @@ class RoutingTable:
         self._by_cid: _CidIndex = {}
         self._pos: dict[tuple[str, str, str | None], int] = {}
         self._per_bucket: dict[str, int] = {}
+        # Keyed by ``source_budget_key`` of the address each record was seen from.
+        self._per_source: dict[str, int] = {}
+        self._max_per_source = max_records_per_source
         self._max_records = max_records
         self._max_per_group = max_records_per_group
         self._max_per_bucket = max_records_per_bucket
@@ -260,8 +265,9 @@ class RoutingTable:
     def upsert(self, record: PeerRecord) -> bool:
         """Insert or refresh a peer record; ``False`` when a ceiling is hit.
 
-        An existing key is always updated (it does not grow the table). A new
-        key is refused once ``max_records`` is reached, once its bucket reaches
+        An existing key is updated without growing the table, unless it moves to
+        a source that already holds ``max_records_per_source``. A new key is
+        refused at that ceiling too, once ``max_records`` is reached, once its bucket reaches
         ``max_records_per_bucket``, or once its ``(bucket, group)`` population
         reaches ``max_records_per_group``. The bucket ceiling is the one a
         hostile registrant cannot rotate around: ``group`` is attacker-chosen,
@@ -270,7 +276,18 @@ class RoutingTable:
         instead of growing RAM without limit.
         """
         key = (record.cid, record.bucket, record.group)
-        if key not in self._records:
+        previous = self._records.get(key)
+        moved = previous is None or previous.ip != record.ip
+        source = source_budget_key(record.ip) if moved else ""
+        former = source_budget_key(previous.ip) if previous is not None and moved else None
+        if (
+            moved
+            and source != former
+            and self._max_per_source is not None
+            and self._per_source.get(source, 0) >= self._max_per_source
+        ):
+            return False
+        if previous is None:
             if self._max_records is not None and len(self._records) >= self._max_records:
                 return False
             if (
@@ -287,12 +304,23 @@ class RoutingTable:
             _group_add(self._by_group, self._pos, group_key, key)
             _cid_add(self._by_cid, key)
             self._per_bucket[record.bucket] = self._per_bucket.get(record.bucket, 0) + 1
+        if moved:
+            if former is not None:
+                self._forget_source(former)
+            self._per_source[source] = self._per_source.get(source, 0) + 1
         self._records[key] = record
         return True
 
+    def _forget_source(self, source: str) -> None:
+        remaining = self._per_source.get(source, 0) - 1
+        if remaining > 0:
+            self._per_source[source] = remaining
+        else:
+            self._per_source.pop(source, None)
+
     def _drop(self, key: tuple[str, str, str | None]) -> None:
-        """Remove ``key`` from ``_records``, every index and the bucket count."""
-        del self._records[key]
+        """Remove ``key`` from ``_records``, every index and both counts."""
+        self._forget_source(source_budget_key(self._records.pop(key).ip))
         _group_remove(self._by_group, self._pos, (key[1], key[2]), key)
         _cid_discard(self._by_cid, key)
         remaining = self._per_bucket.get(key[1], 0) - 1
@@ -307,7 +335,10 @@ class RoutingTable:
         by_cid: _CidIndex = {}
         pos: dict[tuple[str, str, str | None], int] = {}
         per_bucket: dict[str, int] = {}
-        for key in self._records:
+        per_source: dict[str, int] = {}
+        for key, record in self._records.items():
+            source = source_budget_key(record.ip)
+            per_source[source] = per_source.get(source, 0) + 1
             _group_add(by_group, pos, (key[1], key[2]), key)
             _cid_add(by_cid, key)
             per_bucket[key[1]] = per_bucket.get(key[1], 0) + 1
@@ -315,6 +346,7 @@ class RoutingTable:
         self._by_cid = by_cid
         self._pos = pos
         self._per_bucket = per_bucket
+        self._per_source = per_source
 
     def remove(
         self,
@@ -413,6 +445,7 @@ class RoutingTable:
             self._by_cid.clear()
             self._pos.clear()
             self._per_bucket.clear()
+            self._per_source.clear()
             return total
         mass_expiry = len(expired) * 2 >= total
         if not mass_expiry and max_remove is not None and len(expired) > max_remove:

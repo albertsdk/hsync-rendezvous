@@ -89,8 +89,9 @@ needs no inbound observation on a stream it initiated.
 - Server requires QUIC `RETRY` + `address_validation_token` before allocating connection state (anti-amplification).
 - On TLS/TCP the per-IP connection guard is charged in the accept callback **before the TLS handshake and before any byte is read**; a refused IP is aborted with no handshake work and zero bytes consumed, so the address-validation guarantee holds on both transports.
 - Per-IP token bucket: 20 req/s (burst 400). Additional per-IP and per-`(IP, bucket)` limits in §Auth.
-- Connection guard: 30 handshakes/s (burst 400) per IP, a per-IP cap and a process-wide cap on simultaneously-open connections, checked before any handshake work runs. Counts are tracked per transport while the process-wide cap spans both; a TLS/TCP relay-attach connection whose `relay_attach` matches a pending session is exempted (bounded instead by the relay session quotas) — `relay_connect`/`relay_listen` stay charged. The sustained rate is the per-source CPU bound (a handshake is the only work the guard cannot refuse for free); the burst is what a cold start costs, because a client opens one connection per exchange and a whole NAT umbrella starts at once.
-- Inbound input is bounded on both transports: QUIC receive windows ≤32 KiB per stream and ≤128 KiB per connection; the TLS/TCP stream reader is capped at the same per-stream bound and NDJSON frames are capped at 8 KiB.
+- Connection guard: 30 handshakes/s (burst 400) per IP, a per-IP cap and a process-wide cap on simultaneously-open connections, checked before any connection state or handshake work exists: over QUIC an Initial that would open a connection is admitted first, and a refused one is dropped in silence (no `CONNECTION_CLOSE`). Counts are tracked per transport while the process-wide cap spans both; a TLS/TCP relay-attach connection whose `relay_attach` matches a pending session is exempted (bounded instead by the relay session quotas) — `relay_connect`/`relay_listen` stay charged. The sustained rate is the per-source CPU bound (a handshake is the only work the guard cannot refuse for free); the burst is what a cold start costs, because a client opens one connection per exchange and a whole NAT umbrella starts at once.
+- Buffered bytes are bounded on both transports, and NDJSON frames are capped at 8 KiB. Over QUIC, receive credit follows what the node has **read**: a request stream holds at most **32 KiB** unread, a stream handed off to the relay at most **128 KiB**, and one connection at most **4 MiB** across its streams; a writer pauses while **128 KiB** of a stream is unacknowledged, so a slow receiver holds the sender back. The TLS/TCP stream reader is capped at 32 KiB and relies on TCP flow control.
+- **Closing a stream** (end of a session, a refusal, a dropped frame, a stream over the per-connection cap) sends FIN and, unless the peer already finished, `STOP_SENDING`; bytes that arrive afterwards are discarded. A closed stream whose bytes the peer has not acknowledged within 10 s is reset.
 - Idle connections are dropped after 30 s (QUIC idle timeout; an idle read timer on TLS/TCP).
 - **Source key**: every per-IP budget (connection guard, rate limits, relay session quota, STUN replies) is keyed by the IPv4 address or, for IPv6, by its **/64** network (an IPv4-mapped IPv6 address counts as the IPv4 address it carries): a host can use any address of its /64, so a per-address key would give it a fresh budget per address. Record ownership is not a budget: it stays bound to the exact observed address.
 - **Request-phase deadlines** (both transports): a frame must be complete within 10 s of its first byte, and the NDJSON request phase of a session — every frame and reply before a relay hand-off — is closed 60 s after it started (`python/src/hsync_rendezvous/core/limits.py::FRAME_READ_TIMEOUT`, `SESSION_TIMEOUT`). The idle timer restarts on every byte, so without them a peer trickling bytes, or pacing frames under the idle timer, would hold a session forever. A client exchanges one frame per session, so it never reaches either bound; a relay session is bounded by its own idle timeout and quotas instead.
@@ -187,7 +188,7 @@ Typing rules (the schema encodes them; the vectors exercise them):
 ## Data relay
 
 Two peers that no inbound NAT mapping reaches (carrier-grade NAT, a hotspot
-behind a carrier, a guest network) can still run the `p2p/1` data plane: the node
+behind a carrier, a guest network) can still run the `p2p/3` data plane: the node
 pairs them and forwards their bytes, which stay **opaque** end to end. The node
 never terminates or inspects the payload, so content, file names and credentials
 remain invisible to it, and the peers keep authenticating each other by
@@ -199,9 +200,11 @@ is transport-relative: a QUIC bidirectional stream, or — over TLS/TCP — a
 dedicated connection, since one TCP connection carries one session (so the relay
 listener's control "stream" and each attach are separate connections).
 
-- **On by default**: every node accepts relay frames. Start one with `--no-relay`
-  to make it discovery-only: every relay frame is then answered
-  `relay_error{error:"relay_unavailable"}` (uniform, like every other refusal) and
+- **Token-gated buckets by default**: a node relays the protected buckets (every
+  bucket of a private node). `relay_listen`/`relay_connect` for an open bucket is
+  answered `relay_error{error:"relay_unavailable"}` unless the operator opens the
+  relay with `--relay-open-buckets`. A node started with `--no-relay` is
+  discovery-only: every `relay_listen`/`relay_connect` gets the same answer and
   no relay state is ever created.
 - **Listener** (the peer that serves — the p2p master): opens one stream, sends
   `relay_listen`, receives `relay_listening`. That stream is the **control**
@@ -220,7 +223,8 @@ listener's control "stream" and each attach are separate connections).
 - **Attach**: for each `relay_incoming`, the listener opens a **fresh** stream
   whose first line is `relay_attach{relay_id}`; every following byte is opaque.
   The node bridges the two streams with a fixed 64 KiB buffer and `drain()` on
-  both sides (backpressure reaches the real sender).
+  both sides, which over QUIC waits for the peer's acknowledgements within the
+  bounds of §Address validation, so backpressure reaches the real sender.
 - **Authorization**: `relay_listen` is accepted only for a **live**
   `(cid, bucket, group)` record its sender owns (the same source-IP-or-token rule
   `register` uses); without such a record the frame is silently dropped, so a
@@ -232,14 +236,19 @@ listener's control "stream" and each attach are separate connections).
   the listener's source IP, and an unknown `relay_id` attaches to nothing.
 - **Bounds**: `relay_id` is 16 random bytes (32 lowercase hex). A session the
   listener does not attach within `expires_in` is dropped. Sessions are capped
-  globally, per source IP and per bucket (host-derived, answered with
-  `overloaded`), throttled to an operator-set aggregate byte rate — a hard cap
-  however many sessions run, shared equally among the requester sources (IPv4
-  address or IPv6 /64) currently relaying, so a source with many sessions gets
-  no more than one with a single session — and closed at
-  an optional per-session byte ceiling; an idle session (no bytes either way for
-  the configured idle timeout) is closed. `relay_connect` is rate-limited per
-  `(IP, bucket)` like `query`, `relay_listen` like `register`.
+  globally, per source and per bucket (host-derived, answered with
+  `overloaded`); a source's share is also at most an eighth of the free slots
+  (never below two), so a few sources cannot take them all. They are throttled
+  to an operator-set aggregate byte rate — a hard cap however many sessions run,
+  shared equally among the requester sources (IPv4 address or IPv6 /64)
+  currently relaying, so a source with many sessions gets no more than one with
+  a single session. A session is closed after **4 GiB** forwarded or **3600 s**
+  (operator-set, `0` removes a cap), after which the requester pairs again, and
+  once idle (no bytes either way for the configured idle timeout).
+  `relay_connect` is rate-limited per `(IP, bucket)` like `query`,
+  `relay_listen` like `register`; a refusal of either, the per-IP admission
+  included, is a `relay_error`, and a refused `relay_attach` is closed without a
+  reply.
 - **Stream budget**: a listener connection holds its control stream plus one
   stream per relayed session; the per-connection stream cap therefore covers
   `MAX_SESSIONS_PER_CONNECTION + MAX_RELAY_STREAMS_PER_CONNECTION`.
@@ -295,7 +304,7 @@ listener's control "stream" and each attach are separate connections).
   5. **A per-`(IP, bucket)` budget always admits the fastest cadence a client may configure** (one request per second), so a correctly configured client is never refused for polling at its own floor.
   6. **The sustained handshake rate is the per-source CPU bound.** It is what blunts a handshake flood (a firewall is not assumed); the burst absorbs the cold start, which is a spiky, non-sustained shape.
 - A refusal is answered with `rate_limited` **and counted**: the node exposes aggregate, peer-free counters of refusals by reason, of rate-limit refusals by the budget that produced them and of silently dropped frames by reason (`hsync_rendezvous_refusals_total`, `hsync_rendezvous_limit_hits_total`, `hsync_rendezvous_drops_total`). That is how an operator distinguishes a limit clipping legitimate traffic from abuse.
-- **Bounded state**: the routing table and the rate-limiter maps have host-derived ceilings (from available RAM and CPU count, with conservative floors). The routing table is bounded globally, per **bucket** and per `(bucket, group)`: `group` is registrant-chosen, so the per-bucket ceiling is the one that cannot be rotated around, and one bucket can never be filled to the global ceiling or dominate its random sample. A `register` that would exceed any ceiling is refused with `{error:"overloaded", retry_after:<s>}` after a reclamation sweep, never by growing RAM without limit. `overloaded` is **node capacity**, not a client rate limit: a requester should treat it as transient backpressure (retry, or prefer another rendezvous), and it must not be counted against the source as abuse. `retry_after` is advisory.
+- **Bounded state**: the routing table and the rate-limiter maps have host-derived ceilings (from available RAM and CPU count, with conservative floors). The routing table is bounded globally, per **source** (half a group, never below 64 records, so one address cannot fill a group while a home or a small office behind one NAT fits), per **bucket** and per `(bucket, group)`: `group` is registrant-chosen, so the per-bucket ceiling is the one that cannot be rotated around, and one bucket can never be filled to the global ceiling or dominate its random sample. A `register` that would exceed any ceiling is refused with `{error:"overloaded", retry_after:<s>}` after a reclamation sweep, never by growing RAM without limit. `overloaded` is **node capacity**, not a client rate limit: a requester should treat it as transient backpressure (retry, or prefer another rendezvous), and it must not be counted against the source as abuse. `retry_after` is advisory.
 - **Bounded response**: a `response` relays at most four `endpoints` per peer and the relayed peers stay within a 32 KiB frame budget (the peer count is reduced when the budget is exhausted; `count` always reports what was actually relayed). A registrant controls its own endpoint data, so the sample size alone is not a bound on what one query makes the node emit.
 
 ## In-memory routing table

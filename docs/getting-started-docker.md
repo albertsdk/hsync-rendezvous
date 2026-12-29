@@ -26,7 +26,9 @@ HSYNC_RENDEZVOUS_IDENTITY=/var/lib/hsync-rendezvous/identity.pem
 #HSYNC_RENDEZVOUS_KEYS_FILE=/keys
 #HSYNC_RENDEZVOUS_PROTECTED_BUCKETS=shared,home
 #HSYNC_RENDEZVOUS_PRIVATE=1
-# The data relay is on by default; uncomment for a discovery-only node:
+# The data relay serves token-gated buckets. Uncomment to relay open buckets
+# too, or to make this a discovery-only node:
+#HSYNC_RENDEZVOUS_RELAY_OPEN_BUCKETS=1
 #HSYNC_RENDEZVOUS_RELAY=0
 ```
 
@@ -38,18 +40,23 @@ file — see
 [usage.md → Private node](usage.md#private-node-authenticated-rendezvous).
 
 The container binds the unprivileged port `8443`; the host maps
-`RENDEZVOUS_HOST_PORT` (default `443`) to it for both transports. Verify the
-image signature (signed keyless by the release workflow), then start it:
+`RENDEZVOUS_HOST_PORT` (default `443`) to it for both transports. A tag can
+move, so resolve it to a digest, verify that digest's signature (signed keyless
+by the release workflow) and put the same digest in `.env`:
 
 ```bash
 chmod 600 .env compose.yaml
+docker pull ghcr.io/albertsdk/hsync-rendezvous:v1.0.0
+image="$(docker image inspect --format '{{index .RepoDigests 0}}' \
+  ghcr.io/albertsdk/hsync-rendezvous:v1.0.0)"
 cosign verify \
   --certificate-identity-regexp '^https://github\.com/albertsdk/hsync-rendezvous/\.github/workflows/release\.yml@refs/(heads|tags)/.*$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  "${HSYNC_RENDEZVOUS_IMAGE:-ghcr.io/albertsdk/hsync-rendezvous:v1.0.0}"
-docker compose config --quiet
-docker compose pull
-docker compose up -d
+  "$image" &&
+  sed -i "s|^HSYNC_RENDEZVOUS_IMAGE=.*|HSYNC_RENDEZVOUS_IMAGE=$image|" .env &&
+  mkdir -p hsync-data &&
+  docker compose config --quiet &&
+  docker compose up -d
 ```
 
 The [`install.sh`](getting-started-script.md) path runs this verification for
@@ -107,6 +114,11 @@ docker compose logs | grep -i fingerprint
 
 `docker compose ps` also reports health: `healthy` means at least one listener
 is bound, not merely that the container is up.
+
+If the log only repeats `operation not permitted` for `/entrypoint.sh`, Docker is
+installed as a snap, which cannot start any container with `no-new-privileges`.
+Use the Docker Engine packages from docker.com; removing the option from
+`security_opt` also works, at the price of that protection.
 
 ## Manage and update
 

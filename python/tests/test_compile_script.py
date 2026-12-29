@@ -169,3 +169,17 @@ def test_docs_latest_download_names_are_created_by_the_release() -> None:
     aliases = set(re.findall(r'\|([A-Za-z0-9._-]+)"', workflow))
     missing = sorted(n for n in names if n not in aliases)
     assert not missing, f"docs reference latest aliases the workflow does not create: {missing}"
+
+
+def test_releases_build_against_the_sibling_repositories_at_the_same_tag() -> None:
+    """A tag push must build against the matching siblings, never a moving ``main``."""
+    workflows = COMPILE_SH.parent / ".github" / "workflows"
+    for name in ("release.yml", "publish-pypi.yml"):
+        workflow = (workflows / name).read_text(encoding="utf-8")
+        assert (
+            "SIBLING_REF: ${{ github.event_name == 'push' && github.ref_name || 'main' }}"
+            in workflow
+        ), name
+        refs = re.findall(r"repository: albertsdk/hsync-common\n\s+ref: (.+)", workflow)
+        assert refs, name
+        assert set(refs) == {"${{ env.SIBLING_REF }}"}, name

@@ -47,6 +47,10 @@ from hsync_rendezvous.core.handler import (
     RendezvousConfigError,
     RendezvousHandler,
 )
+from hsync_rendezvous.core.limits import (
+    RELAY_SESSION_BYTES_DEFAULT,
+    RELAY_SESSION_SECONDS_DEFAULT,
+)
 from hsync_rendezvous.core.resources import ResourceLimits
 from hsync_rendezvous.core.stats import NodeStats
 from hsync_rendezvous.lifecycle import (
@@ -120,6 +124,8 @@ _DEFAULT_RELAY_ENV = "HSYNC_RENDEZVOUS_RELAY"
 _DEFAULT_RELAY_IDLE_TIMEOUT_ENV = "HSYNC_RENDEZVOUS_RELAY_IDLE_TIMEOUT"
 _DEFAULT_RELAY_SESSION_BYTES_ENV = "HSYNC_RENDEZVOUS_RELAY_SESSION_BYTES"
 _DEFAULT_RELAY_BANDWIDTH_ENV = "HSYNC_RENDEZVOUS_RELAY_BANDWIDTH"
+_DEFAULT_RELAY_OPEN_BUCKETS_ENV = "HSYNC_RENDEZVOUS_RELAY_OPEN_BUCKETS"
+_DEFAULT_RELAY_SESSION_SECONDS_ENV = "HSYNC_RENDEZVOUS_RELAY_SESSION_SECONDS"
 # Persistent TLS identity path; the default XDG state path keeps the
 # fingerprint stable and pin-able across restarts.
 _DEFAULT_IDENTITY_ENV = "HSYNC_RENDEZVOUS_IDENTITY"
@@ -401,6 +407,15 @@ def run(
             "peers' TLS."
         ),
     ),
+    relay_open_buckets: bool = typer.Option(
+        False,
+        "--relay-open-buckets/--no-relay-open-buckets",
+        envvar=_DEFAULT_RELAY_OPEN_BUCKETS_ENV,
+        help=(
+            "Also relay open (token-free) buckets, for anyone who can reach the "
+            "node. By default only token-gated buckets are relayed."
+        ),
+    ),
     relay_idle_timeout: int = typer.Option(
         120,
         "--relay-idle-timeout",
@@ -414,14 +429,25 @@ def run(
         ),
     ),
     relay_session_bytes: int = typer.Option(
-        0,
+        RELAY_SESSION_BYTES_DEFAULT,
         "--relay-session-bytes",
         min=0,
         envvar=_DEFAULT_RELAY_SESSION_BYTES_ENV,
         metavar="BYTES",
         help=(
-            "Close a relayed session after this many forwarded bytes (0 = no "
-            "per-session cap; the byte rate remains the primary bound). "
+            "Close a relayed session after this many forwarded bytes (default "
+            "4 GiB; 0 = no cap). The requester pairs again."
+        ),
+    ),
+    relay_session_seconds: int = typer.Option(
+        RELAY_SESSION_SECONDS_DEFAULT,
+        "--relay-session-seconds",
+        min=0,
+        envvar=_DEFAULT_RELAY_SESSION_SECONDS_ENV,
+        metavar="SECONDS",
+        help=(
+            "Close a relayed session after this long (default 3600; 0 = no cap). "
+            "The requester pairs again."
         ),
     ),
     relay_bandwidth: int = typer.Option(
@@ -599,8 +625,10 @@ def run(
             limits=limits,
             stats=stats,
             relay_enabled=relay,
+            relay_open_buckets=relay_open_buckets,
             relay_idle_timeout=float(relay_idle_timeout),
             relay_session_bytes=relay_session_bytes,
+            relay_session_seconds=float(relay_session_seconds),
             relay_bytes_per_second=relay_bandwidth * 1024,
         )
         node_identity = _resolve_identity(
@@ -652,7 +680,12 @@ def run(
             ttl=ttl,
             debug=debug,
             relay_line=_relay_display(
-                relay, relay_bandwidth, relay_session_bytes, relay_idle_timeout
+                relay,
+                relay_open_buckets,
+                relay_bandwidth,
+                relay_session_bytes,
+                relay_session_seconds,
+                relay_idle_timeout,
             ),
             stats_interval=stats_interval,
         )
@@ -983,13 +1016,25 @@ def _metrics_display(endpoint: MetricsEndpoint | None) -> str:
     return f"{url} (loopback, Bearer token)"
 
 
-def _relay_display(enabled: bool, bandwidth_kib: int, session_bytes: int, idle_s: int) -> str:
+def _relay_display(
+    enabled: bool,
+    open_buckets: bool,
+    bandwidth_kib: int,
+    session_bytes: int,
+    session_s: int,
+    idle_s: int,
+) -> str:
     """One banner line for the data relay (never peer-identifying)."""
     if not enabled:
         return "disabled"
+    scope = "open and token-gated buckets" if open_buckets else "token-gated buckets"
     rate = "unlimited" if bandwidth_kib == 0 else f"{bandwidth_kib} KiB/s"
-    cap = "unlimited" if session_bytes == 0 else f"{session_bytes} bytes/session"
-    return f"enabled (opaque TLS; {rate} total, {cap}, idle {idle_s}s)"
+    cap = "unlimited" if session_bytes == 0 else f"{session_bytes} bytes"
+    duration = "unlimited" if session_s == 0 else f"{session_s}s"
+    return (
+        f"enabled for {scope} (opaque TLS; {rate} total; per session {cap}, "
+        f"{duration}, idle {idle_s}s)"
+    )
 
 
 def _check_stats_target(path: str) -> None:

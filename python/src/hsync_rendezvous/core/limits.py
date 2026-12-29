@@ -22,14 +22,6 @@ MAX_FRAME_BYTES = 8192
 MAX_RELAY_ENDPOINTS = 4
 MAX_RESPONSE_BYTES = 32 * 1024
 
-# QUIC flow-control bounds: a request frame is at most MAX_FRAME_BYTES and the
-# client only pipelines a few per stream, so the per-stream receive window bounds
-# the server-side buffering per stream without stalling a legitimate exchange
-# (responses are governed by the peer's own advertised limits). The
-# connection-level window must cover every concurrent stream's share of that
-# window, or it — not the per-stream one — becomes the throughput ceiling.
-MAX_STREAM_DATA_BYTES = 4 * MAX_FRAME_BYTES
-
 # Per-IP handshake admission and open-connection cap (the CLI also supplies a
 # process-wide cap from ResourceLimits); RETRY only stops *amplified* (spoofed)
 # handshakes, so the node needs its own budget — full rationale and sizing in
@@ -53,11 +45,25 @@ MAX_SESSIONS_PER_CONNECTION = 4
 # listener keeps one control stream plus one stream per relayed peer, so the
 # bound has to cover them without letting a connection pin unbounded tasks.
 MAX_RELAY_STREAMS_PER_CONNECTION = 32
-# The connection window must span every relay stream's per-stream window: a
-# relayed session multiplexes one stream per bridged TCP connection, so a
-# connection cap below the sum throttled each transfer to the shared budget and
-# capped relayed throughput well under the per-stream allowance.
-MAX_DATA_BYTES = MAX_RELAY_STREAMS_PER_CONNECTION * MAX_STREAM_DATA_BYTES
+
+# QUIC memory bounds. Receive credit follows what the node has read, so these are
+# hard limits on the unread bytes it holds (transport/quic_flow.py). A request
+# stream carries frames of at most MAX_FRAME_BYTES; a relay stream is a byte
+# pipe, whose window over the round trip is its throughput ceiling. The
+# connection window covers every relay stream's, so one slow relayed session
+# never stalls the others sharing its connection.
+MAX_STREAM_DATA_BYTES = 4 * MAX_FRAME_BYTES
+MAX_RELAY_STREAM_DATA_BYTES = 128 * 1024
+MAX_DATA_BYTES = MAX_RELAY_STREAMS_PER_CONNECTION * MAX_RELAY_STREAM_DATA_BYTES
+# Written bytes a stream may hold unacknowledged before its writer is paused.
+MAX_SEND_BUFFER_BYTES = 128 * 1024
+# How long a closed stream may keep delivering before it is reset.
+STREAM_LINGER_TIMEOUT = 10.0
+
+# Default ceilings of one relayed session: reaching either closes it and the
+# requester pairs again, so no pairing holds a slot or the uplink indefinitely.
+RELAY_SESSION_BYTES_DEFAULT = 4 * 1024**3
+RELAY_SESSION_SECONDS_DEFAULT = 3600
 
 # Read deadlines of the rdv/1 request phase (both transports, and the relay
 # listener's control line). The idle timer restarts on every received byte, so
@@ -100,9 +106,14 @@ __all__ = [
     "MAX_DATA_BYTES",
     "MAX_FRAME_BYTES",
     "MAX_RELAY_STREAMS_PER_CONNECTION",
+    "MAX_RELAY_STREAM_DATA_BYTES",
+    "MAX_SEND_BUFFER_BYTES",
     "MAX_SESSIONS_PER_CONNECTION",
     "MAX_STREAM_DATA_BYTES",
+    "RELAY_SESSION_BYTES_DEFAULT",
+    "RELAY_SESSION_SECONDS_DEFAULT",
     "SESSION_TIMEOUT",
+    "STREAM_LINGER_TIMEOUT",
     "STUN_BURST_PER_IP",
     "STUN_MAX_REQUEST_BYTES",
     "STUN_MAX_TRACKED_IPS",

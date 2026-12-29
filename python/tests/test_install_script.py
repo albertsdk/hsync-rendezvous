@@ -1,10 +1,10 @@
 """Guard for ``install.sh``'s container-image signature verification.
 
-The installer used to pull ``ghcr.io/albertsdk/hsync-rendezvous:<tag>`` and start it
-with no integrity check: a mutated tag or a compromised registry answer would
-run arbitrary code as the node. It now verifies the image's Sigstore (cosign)
-signature — keyless, signed by the release workflow — before starting, and can
-pin an exact digest (``--image-digest``); ``--no-verify`` opts out explicitly.
+A moved tag or a compromised registry answer must not run arbitrary code as the
+node: the installer resolves the version to a digest, verifies that image's
+Sigstore (cosign) signature — keyless, signed by the release workflow — and
+installs the verified digest. ``--image-digest`` chooses the digest;
+``--no-verify`` opts out of the signature check explicitly.
 
 These tests stub ``docker``/``cosign``/``curl`` on ``PATH`` and run the real
 script with ``--no-start`` (no container is started), so they need no Docker,
@@ -30,6 +30,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 DIGEST = "sha256:" + "a" * 64
+REGISTRY_DIGEST = "sha256:" + "b" * 64
 IMAGE = "ghcr.io/albertsdk/hsync-rendezvous"
 LATEST_TAG = "v9.9.9"
 
@@ -73,7 +74,7 @@ def _run(
     cosign_exit: int | None = 0,
     cosign_version: str = "v3.1.4",
     with_cosign: bool = True,
-    with_curl: bool = False,
+    registry_digest: str = REGISTRY_DIGEST,
     snap_docker: bool = False,
     install_dir: Path | None = None,
     config_fails: bool = False,
@@ -149,14 +150,19 @@ def _run(
         )
         uname.chmod(0o755)
 
-    if with_curl:
-        curl = bindir / "curl"
-        curl.write_text(
-            "#!/usr/bin/env bash\n"
-            f"printf '%s\\n' 'https://github.com/albertsdk/hsync-rendezvous/releases/tag/{LATEST_TAG}'\n",
-            encoding="utf-8",
-        )
-        curl.chmod(0o755)
+    # The registry (token, then manifest headers) and the latest-release redirect.
+    curl = bindir / "curl"
+    curl.write_text(
+        "#!/usr/bin/env bash\n"
+        'case "$*" in\n'
+        """  *ghcr.io/token*) printf '{"token":"anonymous"}\\n' ;;\n"""
+        "  */manifests/*) printf 'HTTP/2 200\\r\\n"
+        f"docker-content-digest: {registry_digest}\\r\\n' ;;\n"
+        f"  *) printf '%s\\n' 'https://github.com/albertsdk/hsync-rendezvous/releases/tag/{LATEST_TAG}' ;;\n"
+        "esac\n",
+        encoding="utf-8",
+    )
+    curl.chmod(0o755)
 
     install_dir = tmp_path / "state" if install_dir is None else install_dir
     env = os.environ.copy()
@@ -201,7 +207,8 @@ def test_default_run_verifies_the_signature(tmp_path: Path) -> None:
     assert "Verifying the container image signature" in proc.stdout
     logged = log.read_text(encoding="utf-8")
     assert "verify" in logged
-    assert f"{IMAGE}:v1.0.0" in logged
+    assert f"{IMAGE}@{REGISTRY_DIGEST}" in logged
+    assert f"{IMAGE}:v1.0.0" not in logged
     assert "--certificate-oidc-issuer https://token.actions.githubusercontent.com" in logged
 
 
@@ -279,11 +286,37 @@ def test_invalid_digest_is_rejected(tmp_path: Path) -> None:
 
 
 def test_latest_version_resolves_and_is_verified(tmp_path: Path) -> None:
-    proc, state, log = _run(tmp_path, "--version", "latest", with_curl=True)
+    proc, state, log = _run(tmp_path, "--version", "latest")
+    assert proc.returncode == 0, proc.stderr
+    assert f"Version: {LATEST_TAG}" in proc.stdout
+    env_file = (state / ".env").read_text(encoding="utf-8")
+    assert f"HSYNC_RENDEZVOUS_IMAGE={IMAGE}@{REGISTRY_DIGEST}" in env_file
+    assert f"{IMAGE}@{REGISTRY_DIGEST}" in log.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("flags", [(), ("--no-verify",)])
+def test_the_installation_runs_the_resolved_digest(tmp_path: Path, flags: tuple) -> None:
+    """A tag can move between the check and the pull; a digest cannot."""
+    proc, state, _log = _run(tmp_path, *flags)
     assert proc.returncode == 0, proc.stderr
     env_file = (state / ".env").read_text(encoding="utf-8")
-    assert f"HSYNC_RENDEZVOUS_IMAGE={IMAGE}:{LATEST_TAG}" in env_file
-    assert f"{IMAGE}:{LATEST_TAG}" in log.read_text(encoding="utf-8")
+    assert f"HSYNC_RENDEZVOUS_IMAGE={IMAGE}@{REGISTRY_DIGEST}\n" in env_file
+
+
+def test_an_unresolvable_digest_fails_before_writing(tmp_path: Path) -> None:
+    proc, state, _log = _run(tmp_path, registry_digest="")
+    assert proc.returncode != 0
+    assert "could not resolve the digest" in proc.stderr
+    assert not state.exists()
+
+
+def test_a_relative_keys_file_is_recorded_as_an_absolute_path(tmp_path: Path) -> None:
+    """Compose resolves a relative path against the install directory."""
+    keys = _group_keys(tmp_path)
+    proc, state, _log = _run(tmp_path, "--keys-file", keys.name)
+    assert proc.returncode == 0, proc.stderr
+    env_file = (state / ".env").read_text(encoding="utf-8")
+    assert f"HSYNC_RENDEZVOUS_KEYS_PATH={keys}\n" in env_file
 
 
 def test_default_install_configures_an_open_node(tmp_path: Path) -> None:

@@ -128,3 +128,28 @@ def test_repo_compose_starts_an_open_node() -> None:
     joined = "\n".join(command)
     for flag in GATING_FLAGS:
         assert flag not in joined
+
+
+@pytest.mark.parametrize("path", [COMPOSE, REPO / "install.sh"], ids=lambda path: path.name)
+def test_compose_confines_the_node_like_the_service_units(path: Path) -> None:
+    text = path.read_text(encoding="utf-8")
+    unit = (REPO / "packaging" / "systemd" / "hsync-rendezvous.service").read_text("utf-8")
+    assert "MemoryMax=512M" in unit and "TasksMax=256" in unit
+    for setting in (
+        "cap_drop:\n      - ALL",
+        "security_opt:\n      - no-new-privileges:true",
+        "mem_limit: 512m",
+        "pids_limit: 256",
+    ):
+        assert setting in text, setting
+
+
+def test_docker_script_confines_the_node_like_compose() -> None:
+    text = (REPO / "docker.sh").read_text(encoding="utf-8")
+    for option in (
+        "--cap-drop ALL",
+        "--security-opt no-new-privileges",
+        "--memory 512m",
+        "--pids-limit 256",
+    ):
+        assert option in text, option

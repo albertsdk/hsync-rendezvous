@@ -25,10 +25,12 @@ pinned by clients;
 keeps it in memory instead. Stopping the process erases every trace of the
 network except the node's own key+cert.
 .PP
-The node can also relay the peers' opaque TLS by default: two peers that no
+The node also relays the peers' opaque TLS for token\-gated buckets: two peers that no
 inbound NAT mapping reaches (carrier-grade NAT, a hotspot behind a carrier) can
 still run their data plane through the node, which forwards the encrypted bytes
-without ever terminating or inspecting them. Disable the relay with
+without ever terminating or inspecting them. Open the relay to every bucket with
+.BR "run \-\-relay\-open\-buckets" ,
+or turn it off with
 .BR "run \-\-no\-relay" .
 .PP
 Diagnostics go to stderr in two channels: an always\-on, peer\-free operational
@@ -195,7 +197,11 @@ each bound port is mapped so every offered door is also reachable from the WAN.
 .B run\ \fR--relay\fP\ /\fR--no-relay\fP
 Relay the peers' opaque TLS (on by default; disable with
 .BR \-\-no\-relay ).
-Without the relay every relay frame is answered with
+Without the relay
+.I relay_listen
+and
+.I relay_connect
+are answered with
 .I relay_unavailable
 and only directly reachable peers connect. The node never terminates or
 inspects the relayed TLS. Env form:
@@ -204,15 +210,25 @@ disables the relay,
 .B =1
 forces it.
 .TP
+.B run\ \fR--relay-open-buckets\fP\ /\fR--no-relay-open-buckets\fP
+Also relay open (token\-free) buckets, for anyone who can reach the node. Off by
+default: only token\-gated buckets are relayed. Env form:
+.BR HSYNC_RENDEZVOUS_RELAY_OPEN_BUCKETS .
+.TP
 .BI run\ \fR--relay-idle-timeout\fP= SECONDS
 Seconds without traffic in either direction before a relayed session (or a
 listener control stream) is closed. Default: 120; range 30\-3600. Env form:
 .BR HSYNC_RENDEZVOUS_RELAY_IDLE_TIMEOUT .
 .TP
 .BI run\ \fR--relay-session-bytes\fP= BYTES
-Close a relayed session after this many forwarded bytes (0 = no per\-session
-cap; the byte rate stays the primary bound). Env form:
+Close a relayed session after this many forwarded bytes (default 4 GiB; 0 = no
+cap); the client pairs again. Env form:
 .BR HSYNC_RENDEZVOUS_RELAY_SESSION_BYTES .
+.TP
+.BI run\ \fR--relay-session-seconds\fP= SECONDS
+Close a relayed session after this long (default 3600; 0 = no cap); the client
+pairs again. Env form:
+.BR HSYNC_RENDEZVOUS_RELAY_SESSION_SECONDS .
 .TP
 .BI run\ \fR--relay-bandwidth\fP= KIB_PER_SECOND
 Aggregate relay throughput cap in KiB/s (default 8192; 0 = unlimited). Excess
@@ -371,6 +387,12 @@ to make the node discovery-only (the data relay stays off), or
 to force it on; same as
 .BR "run \-\-relay" .
 .TP
+.B HSYNC_RENDEZVOUS_RELAY_OPEN_BUCKETS
+Set to
+.I 1
+to relay open buckets too; same as
+.BR "run \-\-relay\-open\-buckets" .
+.TP
 .B HSYNC_RENDEZVOUS_RELAY_IDLE_TIMEOUT
 Seconds without traffic before a relayed session closes; same as
 .BR "run \-\-relay\-idle\-timeout" .
@@ -378,6 +400,10 @@ Seconds without traffic before a relayed session closes; same as
 .B HSYNC_RENDEZVOUS_RELAY_SESSION_BYTES
 Per\-session forwarded\-byte ceiling; same as
 .BR "run \-\-relay\-session\-bytes" .
+.TP
+.B HSYNC_RENDEZVOUS_RELAY_SESSION_SECONDS
+Per\-session duration ceiling; same as
+.BR "run \-\-relay\-session\-seconds" .
 .TP
 .B HSYNC_RENDEZVOUS_RELAY_BANDWIDTH
 Aggregate relay throughput cap in KiB/s; same as

@@ -48,6 +48,7 @@ def make_handler(
         private=private,
         group_keys={bucket: SecretStr(key) for bucket, key in keys.items()},
         node_fingerprint=NODE_FP,
+        relay_open_buckets=True,
     )
 
 
@@ -639,7 +640,7 @@ def test_bad_token_attempts_rate_limited_per_ip() -> None:
 
 
 def test_rotating_addresses_inside_one_ipv6_slash_64_share_the_rate_limits() -> None:
-    """Regression: a host could mint a fresh per-IP budget per address of its /64."""
+    """A host cannot mint a fresh per-IP budget per address of its /64."""
     from hsync_rendezvous.core.handler_policy import BAD_TOKEN_IP_LIMIT
 
     h = make_handler(protected=("shared",))
@@ -697,7 +698,7 @@ def test_leave_removes_all_groups_registered_from_the_same_source() -> None:
 def test_leave_from_a_foreign_source_is_ignored() -> None:
     """Open mode: a leave from an IP the peer never registered from evicts nothing.
 
-    This is the regression test for the spoofable-departure vector: the frame
+    Departure must not be spoofable: the frame
     alone (``cid`` + ``bucket`` are plain wire data) must not be able to break
     someone else's rendezvous entry, and the node exposes nothing back (the spec
     carries no leave response, so the refusal is a silent drop).
@@ -731,10 +732,8 @@ def test_source_rebind_leaves_only_own_records() -> None:
 
 
 def test_partial_leave_keeps_the_cid_index_faithful() -> None:
-    """Regression (found by the fuzz harness, seed 0): after a partial
-    (same-source) leave the ``(cid, bucket)`` index must not keep dropped keys —
-    pre-fix, the next leave/query over the index hit a KeyError on the routing
-    table instead of iterating the surviving records.
+    """After a partial (same-source) leave the ``(cid, bucket)`` index holds
+    only the surviving keys, so later lookups iterate exactly those records.
     """
     h = make_handler()
     send(h, register_frame(group="home"), peer_ip="10.0.0.1", peer_port=1)
@@ -742,7 +741,7 @@ def test_partial_leave_keeps_the_cid_index_faithful() -> None:
     # partial leave: only the foreign-source record must survive
     assert send(h, leave_frame(), peer_ip="10.0.0.1", peer_port=1) is None
     assert h.routing.count(bucket="shared") == 1
-    # the index stays usable after the partial removal (pre-fix: KeyError here)
+    # the index stays usable after the partial removal
     assert h.routing.source_ips(CID, "shared") == ["10.0.0.2"]
     assert send(h, leave_frame(), peer_ip="10.0.0.2", peer_port=2) is None
     assert h.routing.count(bucket="shared") == 0
@@ -1024,9 +1023,8 @@ def test_prune_removes_expired_records() -> None:
 def test_handle_prunes_periodically() -> None:
     """handle() sweeps expired records at most once per prune_interval.
 
-    Regression for the bug where ``handle()`` never invoked ``prune()`` — expired
-    records would linger until the next real frame arrived, so a quiet bucket
-    kept stale peers in memory (and the soak failed its convergence check).
+    Without it a quiet bucket would keep stale peers in memory until a
+    background sweep.
     """
     from hsync_rendezvous.core.routing import PeerRecord
 
@@ -1259,8 +1257,8 @@ def test_register_materializes_the_wire_projection_and_refresh_rebuilds_it() -> 
 def test_foreign_source_cannot_hijack_a_registration() -> None:
     """A different source IP must not overwrite a live registration.
 
-    Regression for the registration-hijack vector: an attacker who learns a
-    ``(cid, bucket, group)`` (e.g. from an anonymous query) can no longer point
+    An attacker who learns a
+    ``(cid, bucket, group)`` (e.g. from an anonymous query) cannot point
     the victim's rendezvous record at its own endpoints.
     """
     h = make_handler()
@@ -1464,11 +1462,9 @@ def test_pruning_releases_the_bucket_accounting_on_both_paths() -> None:
 def test_prune_mass_expiry_is_not_defeated_by_max_remove() -> None:
     """A full/mass expiry takes the O(n) bulk path even with a removal budget.
 
-    Regression: ``max_remove`` used to truncate the expired list *before* the
-    bulk-path decision, so a mass expiry (partition/restart) removed only the
-    budget per sweep and rescanned the whole table once per batch —
-    O((k/budget)*n) instead of one O(n) pass; the background loop then stalled
-    on a large table.
+    Truncating the expired list before the bulk-path decision would make a mass
+    expiry (partition/restart) rescan the whole table once per batch —
+    O((k/budget)*n) instead of one O(n) pass.
     """
     from hsync_rendezvous.core.routing import PeerRecord, RoutingTable
 
@@ -1568,7 +1564,7 @@ def relay_listen_frame(group: str | None = "home", token: str | None = None) -> 
 
 
 def test_relay_listen_under_another_group_cannot_take_over_a_cid() -> None:
-    """Regression: a foreign source naming an unregistered group was accepted."""
+    """Naming an unregistered group gains a foreign source nothing."""
     from hsync_rendezvous.core.relay import RelayHandoff
 
     h = make_handler()

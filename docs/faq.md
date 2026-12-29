@@ -145,23 +145,29 @@ TLS/TCP-only, `--no-tcp` QUIC-only; disabling both is a configuration error
 ## Peers discover each other but never sync (mobile data, hotspot, CGNAT)
 
 Peers behind carrier-grade NAT have no inbound address: discovery works, then
-the slave logs `No reachable endpoint for master …`. The relay is **on by
-default**, so this appears only if the node was started with `--no-relay`.
-Remove that flag:
+the slave logs `No reachable endpoint for master …`. The node relays such
+peers only for a token-gated bucket. Protect their bucket with a group key
+([Group keys](usage.md#group-keys---keys-fd----keys-file)):
 
 ```bash
-hsync-rendezvous run
+hsync-rendezvous run --protected-bucket shared --keys-file /secure/path/group-keys
 ```
+
+or, to relay open buckets for anyone who can reach the node, start it with
+`--relay-open-buckets` (`HSYNC_RENDEZVOUS_RELAY_OPEN_BUCKETS=1`). Check also
+that the node does not run with `--no-relay`.
 
 Both clients then log `[RELAY]` and sync through the node. The relay forwards
 the peers' TLS verbatim: it never sees content, names or credentials, but it
 does see which devices are paired and how many bytes they exchange.
 
 The relay is bounded: `--relay-bandwidth` (KiB/s, default 8192, split among
-concurrent sources), `--relay-session-bytes` and `--relay-idle-timeout`
-(default 120 s). To keep a node discovery-only, use `--no-relay` (or
-`HSYNC_RENDEZVOUS_RELAY=0`): relay requests are answered with
-`relay_unavailable`. See [usage.md](usage.md#run-options).
+concurrent sources), `--relay-session-bytes` (default 4 GiB),
+`--relay-session-seconds` (default 3600) and `--relay-idle-timeout` (default
+120 s). A session that reaches a cap is closed and the client pairs again. To
+keep a node discovery-only, use `--no-relay` (or `HSYNC_RENDEZVOUS_RELAY=0`):
+relay requests are answered with `relay_unavailable`. See
+[usage.md](usage.md#run-options).
 
 ## Why does the binary abort with "GLIBC … not found" on another machine?
 

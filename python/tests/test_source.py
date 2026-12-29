@@ -34,7 +34,7 @@ class _Writer:
 
 
 async def test_a_trickled_frame_is_abandoned_at_the_frame_deadline() -> None:
-    """Regression: the idle timer restarted on every byte, so a trickle never ended."""
+    """The idle timer restarts on every byte, so the frame has its own deadline."""
     reader = asyncio.StreamReader()
 
     async def trickle() -> None:
@@ -75,7 +75,7 @@ def _register() -> bytes:
 
 
 async def test_a_session_that_never_ends_is_closed_at_the_session_deadline() -> None:
-    """Regression: a peer pacing valid frames under the idle timer held its session forever."""
+    """Valid frames paced under the idle timer do not hold a session forever."""
     handler = RendezvousHandler(enforce_rate_limits=False)
     reader = asyncio.StreamReader()
 
@@ -106,7 +106,7 @@ async def test_a_session_that_never_ends_is_closed_at_the_session_deadline() -> 
 
 async def test_a_relay_hand_off_outlives_the_session_deadline() -> None:
     """The deadline covers the NDJSON phase only: a relay listener stays open."""
-    handler = RendezvousHandler(enforce_rate_limits=False)
+    handler = RendezvousHandler(enforce_rate_limits=False, relay_open_buckets=True)
     reader = asyncio.StreamReader()
     writer = _Writer()
     reader.feed_data(_register())

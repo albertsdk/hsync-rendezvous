@@ -4,10 +4,10 @@
 
 Security fixes are applied to the latest version on the `main` branch.
 
-| Version | Supported |
-|---------|-----------|
-| 1.0.x   | ✅        |
-| < 1.0   | ❌        |
+| Version        | Supported |
+|----------------|-----------|
+| Latest release | ✅        |
+| Older releases | ❌        |
 
 ## Reporting a Vulnerability
 
@@ -27,8 +27,20 @@ days and to keep you informed of remediation progress.
 
 - **No peer-data persistence** — the routing table is RAM-only and the process
   never writes peer data (IPs, CIDs, timestamps) to disk (no-log invariant).
-- **Rendezvous, not data** — the rendezvous only helps peers find each other; file
-  data never passes through it.
+- **No access to file contents** — file data flows directly between peers. When
+  no direct path exists, the relay forwards the peers' end-to-end TLS stream
+  without terminating it: the node sees the traffic's volume and timing, never
+  file contents or credentials.
+- **The relay is not open to everyone** — by default it serves only
+  token-gated buckets (protected ones, or all on a private node), so a node
+  without group keys relays nothing. `--relay-open-buckets` opens it to anyone
+  who can reach the node; `--no-relay` turns it off. Every session is capped
+  in bytes (4 GiB) and duration (3600 s) unless the operator changes the caps,
+  and no source can take all the session slots.
+- **Bounded memory** — the node holds a bounded number of unread and unsent
+  bytes per stream and per connection, holds a fast relay sender back to the
+  receiver's pace, discards what arrives on a closed stream, and refuses a
+  source before it allocates a connection or runs a handshake.
 - **Uniform refusals** — protected buckets return a uniform `token_required`
   refusal that never reveals whether a bucket exists; group keys are read once
   from a file descriptor (`--keys-fd`) or an operator-managed file
@@ -44,10 +56,11 @@ days and to keep you informed of remediation progress.
   `retry_after`, not counted against the source) instead of mislabelling itself
   as a rate limit.
 - **Supply chain** — the released container image is signed keyless with
-  Sigstore/cosign by the release workflow, and `install.sh` verifies that
-  signature against the workflow's OIDC identity before starting the node
-  (an explicit `--no-verify` opts out). `--image-digest sha256:…` pins an exact
-  image instead of a mutable tag.
+  Sigstore/cosign by the release workflow. `install.sh` resolves the digest the
+  registry serves for the version (or takes `--image-digest sha256:…`),
+  verifies its signature against the workflow's OIDC identity and installs that
+  digest, so what was verified is what runs (an explicit `--no-verify` skips
+  the check).
 - **Identity** — the TLS identity is a persistent ECDSA P-256 key+cert, created
   on first run and reused afterwards so the fingerprint is stable and can be
   pinned (ADR-0034/ADR-0037); it is the node's only on-disk artifact.

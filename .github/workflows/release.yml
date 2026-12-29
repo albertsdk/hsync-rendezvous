@@ -29,6 +29,11 @@ on:
 permissions:
   contents: write
 
+# hsync-common follows the release: a tag push builds against its same vX.Y.Z tag,
+# so an artifact never carries unreleased shared code; a manual run uses main.
+env:
+  SIBLING_REF: ${{ github.event_name == 'push' && github.ref_name || 'main' }}
+
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
@@ -46,7 +51,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           repository: albertsdk/hsync-common
-          ref: main
+          ref: ${{ env.SIBLING_REF }}
           path: hsync-common
           persist-credentials: false
       - uses: actions/setup-python@v7.1.0
@@ -100,7 +105,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           repository: albertsdk/hsync-common
-          ref: main
+          ref: ${{ env.SIBLING_REF }}
           path: hsync-common
           persist-credentials: false
       - uses: actions/setup-python@v7.1.0
@@ -175,7 +180,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           repository: albertsdk/hsync-common
-          ref: main
+          ref: ${{ env.SIBLING_REF }}
           path: hsync-common
           persist-credentials: false
       # The package version is the resolved version (tag for a push, or the
@@ -243,7 +248,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           repository: albertsdk/hsync-common
-          ref: main
+          ref: ${{ env.SIBLING_REF }}
           path: hsync-common
           persist-credentials: false
       - uses: docker/setup-qemu-action@v4.4.0

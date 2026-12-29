@@ -166,7 +166,7 @@ async def test_without_a_listener_the_requester_is_refused() -> None:
 
 
 async def test_the_per_source_session_cap_spans_an_ipv6_slash_64() -> None:
-    """Regression: each address of a /64 got its own relay-session quota."""
+    """Every address of a /64 spends the same relay-session quota."""
     registry = _registry(
         quotas=RelayQuotas(max_sessions=4, max_sessions_per_ip=1, max_sessions_per_bucket=4)
     )
@@ -211,7 +211,7 @@ async def _relayed_pair(
 
 
 async def test_concurrent_sessions_stay_under_the_aggregate_bandwidth() -> None:
-    """Regression: a throttled chunk was sent unpaid, so N sessions got ~N x the cap."""
+    """A throttled chunk is paid before it is sent, so N sessions share the cap."""
     rate = 32 * 1024
     registry = _registry(
         quotas=RelayQuotas(
@@ -339,7 +339,7 @@ def test_the_ping_model_carries_no_optional_fields() -> None:
 async def test_a_pipelined_prefix_is_not_lost() -> None:
     """Bytes read past the handshake newline must reach the bridge.
 
-    Regression: the NDJSON frame reader may consume the first opaque bytes
+    The NDJSON frame reader may consume the first opaque bytes
     together with the ``relay_attach`` line; dropping them truncated the relayed
     TLS of any client that pipelined its first record.
     """

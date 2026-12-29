@@ -32,6 +32,7 @@ from hsync_rendezvous.core.limits import (
     HANDSHAKE_RATE_PER_SECOND,
     MAX_DATA_BYTES,
     MAX_FRAME_BYTES,
+    MAX_RELAY_STREAM_DATA_BYTES,
     MAX_RELAY_STREAMS_PER_CONNECTION,
     MAX_SESSIONS_PER_CONNECTION,
     MAX_STREAM_DATA_BYTES,
@@ -59,6 +60,7 @@ __all__ = [
     "MAX_DATA_BYTES",
     "MAX_FRAME_BYTES",
     "MAX_RELAY_STREAMS_PER_CONNECTION",
+    "MAX_RELAY_STREAM_DATA_BYTES",
     "MAX_SESSIONS_PER_CONNECTION",
     "MAX_STREAM_DATA_BYTES",
     "RDV_ALPN",
@@ -146,7 +148,13 @@ async def start_servers(
     servers, bound_ports, failures, first_error = await _bind_each_port(
         ports,
         lambda port: serve_quic_port(
-            port, host=host, config=config, retry=retry, factory=factory, stun=responder
+            port,
+            host=host,
+            config=config,
+            retry=retry,
+            factory=factory,
+            stun=responder,
+            guard=connection_guard,
         ),
     )
     if not servers and first_error is not None:

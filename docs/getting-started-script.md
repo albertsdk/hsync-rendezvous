@@ -65,9 +65,11 @@ matching line in `SHA256SUMS`.
 
 Before starting the node, the installer verifies the image's **Sigstore
 (cosign) signature** (keyless, signed by the release workflow) and refuses an
-image whose signature does not match. The check runs before any file is
-written. To pin an exact image instead of a mutable tag, pass the release
-digest, quoted — exactly 64 lowercase hex characters:
+image whose signature does not match. It resolves the version to the digest the
+registry serves (with `curl`), verifies that digest and writes it to `.env`, so
+the node runs exactly what was verified. The check runs before any file is
+written. To choose the digest yourself, pass the release digest, quoted —
+exactly 64 lowercase hex characters:
 
 ```bash
 ./install.sh --image-digest "sha256:DIGEST_HEX64"

@@ -36,9 +36,11 @@ its variable.
 | `--keys-file` | *(none)* | File carrying the group keys, read once at startup and never written. The portable alternative to `--keys-fd` for service managers that cannot pass a descriptor (Windows/WinSW); the two are mutually exclusive. A missing or non-regular file, or a symlink, is a configuration error (exit code 2). |
 | `--private` | off | Private node: every frame needs a valid `bucket_token` for **every** bucket. Starting without a group key fails (exit code 2). See [Private node](#private-node-authenticated-rendezvous). |
 | `--upnp` | off | Map every bound port with UPnP, for each enabled transport (UDP for QUIC, TCP for TLS/TCP). With `--listen-ports`, every bound port is mapped. |
-| `--relay` / `--no-relay` | enabled | Relay the peers' opaque bytes, so two peers that no inbound NAT mapping reaches can still sync through this node. With `--no-relay` the node answers every relay frame with `relay_unavailable` and only directly reachable peers connect. Relaying spends your uplink, which is why the limits below stay in force. |
+| `--relay` / `--no-relay` | enabled | Relay the peers' opaque bytes, so two peers that no inbound NAT mapping reaches can still sync through this node. With `--no-relay` the node answers `relay_listen`/`relay_connect` with `relay_unavailable` and only directly reachable peers connect. Relaying spends your uplink, which is why the limits below stay in force. |
+| `--relay-open-buckets` / `--no-relay-open-buckets` | disabled | Also relay open (token-free) buckets, for anyone who can reach the node. By default only token-gated buckets are relayed. |
 | `--relay-idle-timeout` | `120` | Seconds without traffic before a relayed session (or a listener control stream) is closed. Range `30..3600`. |
-| `--relay-session-bytes` | `0` | Close a relayed session after this many forwarded bytes (`0` = no per-session cap). |
+| `--relay-session-bytes` | `4294967296` (4 GiB) | Close a relayed session after this many forwarded bytes (`0` = no cap); the client pairs again. |
+| `--relay-session-seconds` | `3600` | Close a relayed session after this long (`0` = no cap); the client pairs again. |
 | `--relay-bandwidth` | `8192` | Aggregate relay throughput cap in KiB/s (`0` = unlimited), shared equally among the sources relaying. Excess traffic is throttled, never dropped. |
 | `--ttl` | `60` | Record TTL in seconds (1–3600). Keep it **above** the clients' refresh interval (`HSYNC_RENDEZVOUS_SERVER_REFRESH_INTERVAL`, 30 s by default), or live records expire between two refreshes. |
 | `--debug` | off | Emit the full operation log to stderr, **including peer identity** (see [Diagnostics](#diagnostics)). |
@@ -115,8 +117,10 @@ Prints the version and the protocol, e.g.
 | `HSYNC_RENDEZVOUS_EPHEMERAL` | Same as `--ephemeral`; `1` keeps the identity in memory. |
 | `HSYNC_RENDEZVOUS_PRIVATE` | Same as `--private`; `1`/`true` enables, `0`/`false` disables. To turn private mode off in a drop-in, set it to `0`: commenting the line is not enough if the unit or another drop-in sets it. Needs at least one `bucket=<hex-key>` line (otherwise exit code 2). |
 | `HSYNC_RENDEZVOUS_RELAY` | Same as `--relay`; `0` disables the relay (discovery only), `1` forces it on. |
+| `HSYNC_RENDEZVOUS_RELAY_OPEN_BUCKETS` | Same as `--relay-open-buckets`. |
 | `HSYNC_RENDEZVOUS_RELAY_IDLE_TIMEOUT` | Same as `--relay-idle-timeout`. |
 | `HSYNC_RENDEZVOUS_RELAY_SESSION_BYTES` | Same as `--relay-session-bytes`. |
+| `HSYNC_RENDEZVOUS_RELAY_SESSION_SECONDS` | Same as `--relay-session-seconds`. |
 | `HSYNC_RENDEZVOUS_RELAY_BANDWIDTH` | Same as `--relay-bandwidth`. |
 | `HSYNC_RENDEZVOUS_UDP` | Same as `--udp`; `0` disables, `1` forces on (default: on). |
 | `HSYNC_RENDEZVOUS_TCP` | Same as `--tcp`; `0` disables, `1` forces on (default: on). |
@@ -235,8 +239,8 @@ Notes:
    client may instead use `HSYNC_P2P_PASSPHRASE` (at least 12 characters), which
    it derives to the same 64-hex key. For GUI clients (HSYNC Desktop), work the
    other way round: pick the shared password the devices use, derive the key with
-   the client's `hsync derive-group-key`, and store that 64-hex output as the
-   `bucket=<key>` line. Desktop always treats what a user types as a shared
+   the client's `hsync derive-group-key --bucket NAME` (the key is specific to the
+   bucket), and store that 64-hex output as the `bucket=<key>` line. Desktop always treats what a user types as a shared
    password, so a randomly minted key matches only raw-key CLI clients.
 2. Write one `bucket=<key>` line per bucket to
    `/etc/hsync-rendezvous/group-keys` (0640, root-owned) and pass it with
@@ -365,14 +369,16 @@ between peers. These are the properties you and your community can rely on.
 - **Connection guard**: QUIC `RETRY` address validation, a per-source budget of
   new connections and handshakes, and per-IP and process-wide caps on open
   connections, all sized from the host's RAM and CPU and enforced before any
-  handshake work (on TLS/TCP, before any byte is read). Flood throttling needs
+  connection state or handshake work exists (on TLS/TCP, before any byte is
+  read). Flood throttling needs
   no external firewall; a distributed volumetric attack still needs upstream
   mitigation. An IPv6 source counts as its whole /64, so rotating addresses
   inside it gains nothing.
 - **Bounded sessions**: a request frame must arrive within a few seconds of its
   first byte and the request phase has an absolute lifetime, so a trickling peer
-  cannot hold a connection open. Relay sessions keep their own idle timeout and
-  byte and bandwidth limits.
+  cannot hold a connection open. Relay sessions keep their own idle timeout,
+  byte, duration and bandwidth limits. Unread and unsent bytes are bounded per
+  stream and per connection, so a slow relay receiver holds the sender back.
 - **Layered in-memory rate limits**, keyed by source address: per-IP admission
   over every valid frame, per-`(IP, bucket)` windows for `register`/`refresh`,
   `query` and relay frames, an aggregate per-IP `query` cap, the failed-token
@@ -381,7 +387,7 @@ between peers. These are the properties you and your community can rely on.
   [the protocol specification](../protocol-spec/rdv-1.md) (§Auth). Refusals are
   answered with `rate_limited` + `retry_after`, except the malformed-frame
   budget, which answers nothing. The routing table has host-derived ceilings
-  (global, per bucket and per bucket/group); a registration flood gets
+  (global, per source address, per bucket and per bucket/group); a registration flood gets
   `overloaded` backpressure (`retry_after` advisory) instead of exhausting RAM.
   Replies are bounded too (at most four endpoints per peer, 32 KiB per frame),
   and every frame rejects unknown fields. The shipped units are sandboxed
@@ -402,7 +408,8 @@ between peers. These are the properties you and your community can rely on.
   or your peers is out of scope.
 - **Not a storage node and not a control plane** — it stores no file. It
   forwards the peers' **opaque TLS** for peers that no inbound NAT mapping
-  reaches, without terminating or inspecting it: it sees no content, file name
+  reaches (token-gated buckets, unless `--relay-open-buckets`), without
+  terminating or inspecting it: it sees no content, file name
   or credential, only the pairing (`cid` ↔ `cid`) and the byte volume. With
   `--no-relay`, file data flows only between directly reachable peers.
 - **A private node is authentication, not a VPN** — it gates who may use the

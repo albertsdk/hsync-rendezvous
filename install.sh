@@ -46,7 +46,8 @@ Options:
   --private               Run a private node: every frame requires a bucket token
                           (requires --keys-file with at least one key)
   --keys-file PATH        Group-keys file for protected buckets / private mode
-  --image-digest DIGEST   Pin an exact image digest (sha256:…) instead of a tag
+  --image-digest DIGEST   Install this exact image digest (sha256:…) instead of the
+                          one the registry serves for --version
   --no-verify             Skip the container image signature verification
   --no-start              Generate and validate files without starting the node
   --dry-run               Show the planned configuration without changing files
@@ -467,12 +468,22 @@ validate_digest() {
         fail "invalid --image-digest '$1'; expected sha256:<64 lowercase hex>"
 }
 
-image_reference() {
-    if [[ -n "${IMAGE_DIGEST}" ]]; then
-        printf '%s@%s' "${IMAGE_REPO}" "${IMAGE_DIGEST}"
-    else
-        printf '%s:%s' "${IMAGE_REPO}" "${VERSION}"
-    fi
+# The digest the registry serves for the tag of ${VERSION}. The installation is
+# written with it, so what is verified is what runs even if the tag moves.
+resolve_digest() {
+    local repository="${IMAGE_REPO#ghcr.io/}"
+    local token digest
+    token="$(curl -fsSL "https://ghcr.io/token?scope=repository:${repository}:pull" |
+        sed -n 's/.*"token":"\([^"]*\)".*/\1/p')" || token=""
+    digest="$(curl -fsSI \
+        -H "Authorization: Bearer ${token}" \
+        -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json" \
+        "https://ghcr.io/v2/${repository}/manifests/${VERSION}" |
+        tr -d '\r' |
+        sed -n 's/^[Dd]ocker-[Cc]ontent-[Dd]igest:[[:space:]]*//p')" || digest=""
+    [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]] ||
+        fail "could not resolve the digest of ${IMAGE_REPO}:${VERSION}"
+    printf '%s' "${digest}"
 }
 
 # Major version of the cosign on PATH, or empty when it cannot be read.
@@ -599,6 +610,12 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    pids_limit: 256
 EOF
 }
 
@@ -746,7 +763,10 @@ or install Docker Engine from https://docs.docker.com/engine/install/ instead of
     validate_version "${VERSION}"
     validate_port "${PUBLIC_PORT}"
     [[ -z "${IMAGE_DIGEST}" ]] || validate_digest "${IMAGE_DIGEST}"
-    IMAGE_REF="$(image_reference)"
+    # Compose resolves a relative path against the install directory.
+    if [[ -n "${KEYS_FILE}" && "${KEYS_FILE}" != /* ]]; then
+        KEYS_FILE="$(pwd)/${KEYS_FILE}"
+    fi
     if [[ -n "${KEYS_FILE}" && ! -f "${KEYS_FILE}" ]]; then
         fail "group-keys file not found: ${KEYS_FILE}"
     fi
@@ -761,7 +781,7 @@ or install Docker Engine from https://docs.docker.com/engine/install/ instead of
     fi
 
     printf 'Install directory: %s\n' "${INSTALL_DIR}"
-    printf 'Image: %s\n' "${IMAGE_REF}"
+    printf 'Version: %s\n' "${VERSION}"
     printf 'Endpoint: udp/%s\n' "${PUBLIC_PORT}"
 
     if [[ "${DRY_RUN}" == true ]]; then
@@ -771,6 +791,7 @@ or install Docker Engine from https://docs.docker.com/engine/install/ instead of
 
     require_docker_command
     require_docker_compose_v2
+    require_command curl
     require_cosign
     # The daemon is only needed to start containers; --no-start stays client-side.
     if [[ "${START_SERVER}" == true ]]; then
@@ -778,6 +799,9 @@ or install Docker Engine from https://docs.docker.com/engine/install/ instead of
     fi
 
     # Read-only registry check: a refused image must leave no files behind.
+    [[ -n "${IMAGE_DIGEST}" ]] || IMAGE_DIGEST="$(resolve_digest)"
+    IMAGE_REF="${IMAGE_REPO}@${IMAGE_DIGEST}"
+    printf 'Image: %s\n' "${IMAGE_REF}"
     verify_image "${IMAGE_REF}"
 
     umask 077

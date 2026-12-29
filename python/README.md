@@ -7,7 +7,7 @@ wire protocol (see [`../protocol-spec/rdv-1.md`](../protocol-spec/rdv-1.md)).
 
 **v1 complete**: QUIC and TLS/TCP listeners with a persisted or in-memory TLS
 identity, protected buckets, rate limits, STUN-echo, UPnP port mapping and an
-in-memory data relay (on by default). The node never logs peer data.
+in-memory data relay for token-gated buckets. The node never logs peer data.
 
 ## Run
 

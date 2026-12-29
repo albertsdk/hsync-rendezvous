@@ -50,8 +50,8 @@ Restart-Service hsync-rendezvous
   are ignored. The full format is in
   [usage.md → Group keys](usage.md#group-keys---keys-fd----keys-file).) For
   devices that use the GUI client's shared password instead, derive the key from
-  that password with `hsync derive-group-key` and store its 64-hex output as the
-  `bucket=<key>` line — the Desktop field always treats what a user types as a
+  that password with `hsync derive-group-key --bucket NAME` (the key is specific
+  to the bucket) and store its 64-hex output as the `bucket=<key>` line — the Desktop field always treats what a user types as a
   shared password, so a randomly minted key can never match it. Provisioning
   keys gates nothing by itself: uncomment the
   `HSYNC_RENDEZVOUS_PROTECTED_BUCKETS` environment line in

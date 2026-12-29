@@ -28,9 +28,10 @@ __all__ = [
 class RelayQuotas:
     """Hard bounds applied to the relay, derived from the host or the flags.
 
-    ``session_bytes`` and ``bytes_per_second`` are unlimited when ``0``; the
-    session cap is enforced by closing the session (a requester reconnects and
-    resumes), the byte rate by throttling the pump (real backpressure).
+    ``session_bytes``, ``session_seconds`` and ``bytes_per_second`` are unlimited
+    when ``0``; the two session caps are enforced by closing the session (a
+    requester reconnects and resumes), the byte rate by throttling the pump
+    (real backpressure).
     """
 
     max_sessions: int
@@ -38,6 +39,7 @@ class RelayQuotas:
     max_sessions_per_bucket: int
     session_bytes: int = 0
     bytes_per_second: int = 0
+    session_seconds: float = 0
 
 
 @dataclass(slots=True, frozen=True)

@@ -26,7 +26,8 @@ The [HSYNC Client](https://github.com/albertsdk/hsync-client)'s
 discovers peers over mDNS on a local network; a rendezvous node extends the same
 mode across the Internet. Think of it as an **address book, not a post office**:
 file data flows directly between peers, and only two peers that no direct path
-can reach fall back to relaying their encrypted traffic through the node.
+can reach fall back to relaying their encrypted traffic through the node (for
+token-gated buckets, unless the operator opens the relay).
 The client docs call it the *discovery server* (option `--rendezvous-server`);
 HSYNC Desktop calls it the *search server*.
 
@@ -41,7 +42,7 @@ HSYNC Desktop calls it the *search server*.
 | | Feature | What it means for you |
 | --- | --- | --- |
 | 🧠 | **Stateless and no-log** | The routing table lives in RAM with a short TTL; no peer data is written to disk. |
-| 🔒 | **A relay that cannot read** | When no direct path exists, the node forwards the peers' end-to-end TLS without terminating it. Disable it with `--no-relay`, or cap its bandwidth. |
+| 🔒 | **A relay that cannot read** | When no direct path exists, the node forwards the peers' end-to-end TLS without terminating it. It serves token-gated buckets (`--relay-open-buckets` opens it to all), within bandwidth, byte and duration caps; `--no-relay` turns it off. |
 | 🔑 | **Private nodes, no accounts** | `--private` authenticates every frame against a group key; `--protected-bucket` gates only the buckets you name. |
 | 🌐 | **Gets through firewalls** | QUIC/UDP and TLS/TCP on port 443, several ports at once (for example 443 and 53), built-in STUN, optional UPnP. |
 | 📌 | **Verifiable identity** | One stable TLS identity whose fingerprint clients pin. `--ephemeral` keeps it in memory instead. |

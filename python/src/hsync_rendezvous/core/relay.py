@@ -6,8 +6,10 @@ accept no inbound connection (mobile CGNAT, a hotspot behind a carrier, hotel
 Wi-Fi). The relay carries the peers' own TLS session **verbatim**: the node
 never terminates it, never sees file names or content, and the two peers still
 authenticate each other by certificate pinning. What the node does see is the
-pairing (CID ↔ CID) and the byte volume, which is why the relay is disabled
-only when the operator opts out (``--no-relay``) and is bounded by quotas.
+pairing (CID ↔ CID) and the byte volume. The relay costs the operator's uplink,
+so it serves token-gated buckets unless opened to every bucket
+(``--relay-open-buckets``), is bounded by quotas and can be turned off
+(``--no-relay``).
 
 Streams
 -------
@@ -21,8 +23,8 @@ Streams
   first line is ``relay_attach``; from there it is opaque too.
 
 The pump is symmetric: two forwarding tasks, a fixed 64 KiB read buffer,
-``drain()`` on both sides (so backpressure reaches the real sender), a per-
-session byte cap and a per-session idle watchdog that drops the bridge after
+``drain()`` on both sides (so backpressure reaches the real sender), per-
+session byte and duration caps and a per-session idle watchdog that drops the bridge after
 ``idle_timeout`` without traffic. Every counter kept here is an aggregate — no
 CID, bucket, IP or port leaves this module.
 
@@ -365,6 +367,8 @@ class RelayRegistry:
         # silent session is torn down by the watchdog itself and a session
         # with traffic keeps pumping (the watchdog only returns on expiry).
         pump_tasks = [*tasks, watchdog]
+        if self.quotas.session_seconds:
+            pump_tasks.append(asyncio.create_task(asyncio.sleep(self.quotas.session_seconds)))
         try:
             await asyncio.wait(pump_tasks, return_when=asyncio.FIRST_COMPLETED)
         finally:
@@ -442,12 +446,15 @@ class RelayRegistry:
         """Reserve one session slot, or report ``overloaded`` (node capacity).
 
         The global, per-source and per-bucket ceilings mirror the routing-table
-        shape: the per-bucket one is what a single bucket cannot rotate around,
-        the per-source one what one abusive IP cannot exhaust.
+        shape: the per-bucket one is what a single bucket cannot rotate around.
+        A source's share also shrinks with the free slots (an eighth of them,
+        never below two), so a handful of sources cannot take the whole node.
         """
         if self._sessions >= self.quotas.max_sessions:
             return False
-        if self._per_ip.get(source, 0) >= self.quotas.max_sessions_per_ip:
+        free = self.quotas.max_sessions - self._sessions
+        share = min(self.quotas.max_sessions_per_ip, max(2, free // 8))
+        if self._per_ip.get(source, 0) >= share:
             return False
         if self._per_bucket.get(bucket, 0) >= self.quotas.max_sessions_per_bucket:
             return False

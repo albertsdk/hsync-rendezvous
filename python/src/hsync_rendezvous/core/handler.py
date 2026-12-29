@@ -42,7 +42,11 @@ from hsync_rendezvous.core.handler_policy import (
     AuthorizationPolicy,
     RequestRateLimits,
 )
-from hsync_rendezvous.core.limits import MAX_RESPONSE_BYTES
+from hsync_rendezvous.core.limits import (
+    MAX_RESPONSE_BYTES,
+    RELAY_SESSION_BYTES_DEFAULT,
+    RELAY_SESSION_SECONDS_DEFAULT,
+)
 from hsync_rendezvous.core.relay import RelayHandoff, RelayQuotas, RelayRegistry
 from hsync_rendezvous.core.resources import ResourceLimits
 from hsync_rendezvous.core.routing import DEFAULT_TTL, PeerRecord, RoutingTable
@@ -112,8 +116,10 @@ class RendezvousHandler:
         limits: ResourceLimits | None = None,
         stats: NodeStats | None = None,
         relay_enabled: bool = True,
+        relay_open_buckets: bool = False,
         relay_idle_timeout: float = 120.0,
-        relay_session_bytes: int = 0,
+        relay_session_bytes: int = RELAY_SESSION_BYTES_DEFAULT,
+        relay_session_seconds: float = RELAY_SESSION_SECONDS_DEFAULT,
         relay_bytes_per_second: int = 0,
         node_fingerprint: str | None = None,
     ) -> None:
@@ -132,6 +138,7 @@ class RendezvousHandler:
                 max_records=self.limits.max_peer_records,
                 max_records_per_group=self.limits.max_records_per_group,
                 max_records_per_bucket=self.limits.max_records_per_bucket,
+                max_records_per_source=self.limits.max_records_per_source,
             )
         )
         # ``None`` sentinel forces the first handle() to sweep; a 0.0 seed would
@@ -173,9 +180,10 @@ class RendezvousHandler:
             max_keys=self.limits.max_limiter_keys,
             enforce=enforce_rate_limits,
         )
-        # The relay is on by default: only a node started with ``--no-relay``
-        # answers every relay frame with ``relay_unavailable`` and creates no
-        # relay state.
+        # The relay serves token-gated buckets; open ones only on the operator's
+        # request. With ``--no-relay`` every relay frame is answered with
+        # ``relay_unavailable`` and no relay state is created.
+        self.relay_open_buckets = relay_open_buckets
         self.relay = RelayRegistry(
             enabled=relay_enabled,
             quotas=RelayQuotas(
@@ -183,6 +191,7 @@ class RendezvousHandler:
                 max_sessions_per_ip=self.limits.max_relay_sessions_per_ip,
                 max_sessions_per_bucket=self.limits.max_relay_sessions_per_bucket,
                 session_bytes=relay_session_bytes,
+                session_seconds=relay_session_seconds,
                 bytes_per_second=relay_bytes_per_second,
             ),
             stats=self.stats,
@@ -259,13 +268,23 @@ class RendezvousHandler:
             return None
         # Admission is charged only for VALID frames (malformed/unknown frames
         # stay silently dropped and are bounded by their own budget).
+        relaying = isinstance(frame, RdvRelayListen | RdvRelayConnect)
         refused = self._charge_or_refuse(
             self.rate_limits.ops_ip,
             source_budget_key(peer_ip),
             name="ops_ip",
             peer=f"{peer_ip}:{peer_port}",
+            refusal=(
+                (lambda limiter, key: self._relay_refusal("rate_limited", limiter.retry_after(key)))
+                if relaying
+                else None
+            ),
         )
         if refused is not None:
+            if isinstance(frame, RdvRelayAttach):
+                # Its stream is opaque after this line: close it, never answer it.
+                self.note_drop("relay_attach_refused")
+                return RelayHandoff(frame, authorized=False)
             return refused
 
         # Prune expired records periodically (spec: every 15 s) so memory does
@@ -390,6 +409,8 @@ class RendezvousHandler:
                 return refused
         if self._authorize(model.bucket, model.bucket_token, peer_ip) != "ok":
             return self._relay_refusal("token_required", None)
+        if not (self.relay_open_buckets or self.auth.gates(model.bucket)):
+            return self._relay_refusal("relay_unavailable", None)
         if isinstance(model, RdvRelayListen) and not self._may_listen(
             model.cid, model.bucket, model.group, peer_ip
         ):
@@ -590,9 +611,9 @@ class RendezvousHandler:
             3. open bucket (the default): a departure is honoured only from
                the source network the peer registered from (same observed IP).
                A ``leave`` from any other IP is ignored, so an attacker who
-               knows a ``(cid, bucket)`` pair can no longer evict someone else.
-               A peer behind a NAT rebound keeps its TTL (60 s) as before: it
-               re-registers with the next cycle.
+               knows a ``(cid, bucket)`` pair cannot evict someone else. A peer
+               behind a rebound NAT re-registers with its next cycle; the record of
+               its former address lapses with its TTL.
 
         The failed-token budget is charged exactly as for register/refresh/
         query when a token was checked. The spec has no response frame for

@@ -28,6 +28,11 @@ on:
 permissions:
   contents: read
 
+# hsync-common follows the release: a tag push builds against its same vX.Y.Z tag,
+# so an artifact never carries unreleased shared code; a manual run uses main.
+env:
+  SIBLING_REF: ${{ github.event_name == 'push' && github.ref_name || 'main' }}
+
 concurrency:
   group: publish-pypi-${{ github.ref }}
   cancel-in-progress: false
@@ -46,7 +51,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           repository: albertsdk/hsync-common
-          ref: main
+          ref: ${{ env.SIBLING_REF }}
           path: hsync-common
           persist-credentials: false
 

@@ -79,10 +79,15 @@ _MAX_RECORDS_PER_GROUP = 100_000
 _BUCKETS_PER_HOST = 8
 _MIN_RECORDS_PER_BUCKET = 512
 _MAX_RECORDS_PER_BUCKET = 500_000
-# One relay session pins two fixed 64 KiB forwarding buffers plus the two QUIC
-# stream objects, so the concurrency ceiling is a pure memory budget (the byte
-# rate and the per-session cap are operator flags, not host-derived).
-_RELAY_SESSION_BYTES = 192 * 1024
+# One source (a whole NAT umbrella) may hold half a group, so it can never fill
+# one and lock the group's other members out; the floor suits a small office.
+_MIN_RECORDS_PER_SOURCE = 64
+_MAX_RECORDS_PER_SOURCE = 1_024
+# A relay session holds at worst, in each direction, a receive window, a send
+# backlog (limits.MAX_RELAY_STREAM_DATA_BYTES, limits.MAX_SEND_BUFFER_BYTES) and
+# one 64 KiB forwarding chunk, so the concurrency ceiling is a pure memory
+# budget (the byte rate and the session caps are operator flags).
+_RELAY_SESSION_BYTES = 640 * 1024
 _RELAY_MEMORY_FRACTION = 0.25
 _MIN_RELAY_SESSIONS = 8
 _MAX_RELAY_SESSIONS = 2_048
@@ -155,6 +160,7 @@ class ResourceLimits:
     ``max_records_per_bucket`` is the anti-monopoly ceiling a registrant cannot
     rotate around (``group`` is free-form), ``max_records_per_group`` the
     per-sample ceiling; both sit under the global ``max_peer_records``.
+    ``max_records_per_source`` bounds what one source may hold across them.
 
     Instantiate with :meth:`detect` in production; the tests construct explicit
     values so the caps are deterministic.
@@ -166,6 +172,7 @@ class ResourceLimits:
     max_active_connections_per_ip: int
     max_records_per_group: int
     max_records_per_bucket: int
+    max_records_per_source: int = _MIN_RECORDS_PER_SOURCE
     # Data-relay ceilings. They default to the conservative floor so a caller
     # that sizes only the routing table (tests, embedding) still gets a bounded
     # relay; ``detect`` raises them from the host's own memory and CPU.
@@ -222,6 +229,9 @@ class ResourceLimits:
             max_active_connections_per_ip=per_ip,
             max_records_per_group=per_group,
             max_records_per_bucket=per_bucket,
+            max_records_per_source=_clamp(
+                per_group // 2, _MIN_RECORDS_PER_SOURCE, _MAX_RECORDS_PER_SOURCE
+            ),
             max_relay_sessions=relay,
             max_relay_sessions_per_ip=relay_per_ip,
             max_relay_sessions_per_bucket=relay_per_bucket,

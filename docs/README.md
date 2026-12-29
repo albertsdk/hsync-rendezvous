@@ -19,8 +19,9 @@ A client registers with the node every 30 seconds and gets back an `ack` with
 its observed public (NAT-mapped) endpoint. To find peers, clients query the node
 and receive a random sample of the peers registered in their bucket. Everything
 lives in RAM with a 60-second TTL: stop the process and no trace remains. By
-default the node also relays the peers' opaque TLS, so two peers that no NAT
-mapping reaches can still sync through it (disable with `--no-relay`).
+node also relays the peers' opaque TLS for token-gated buckets, so two peers
+that no NAT mapping reaches can still sync through it (see
+[usage.md](usage.md#run-options)).
 
 ## Requirements
 

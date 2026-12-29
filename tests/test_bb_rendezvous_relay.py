@@ -16,6 +16,8 @@ import time
 import pytest
 from harness import RdvClient, RdvTcpClient, random_cid, register_frame
 
+OPEN_RELAY = ("--relay-open-buckets",)
+
 
 def _listen(cid: str, bucket: str) -> dict:
     return {"protocol_version": "rdv/1", "type": "relay_listen", "cid": cid, "bucket": bucket}
@@ -51,8 +53,8 @@ def _write(writer, frame: dict) -> None:
 
 @pytest.mark.asyncio
 async def test_a_relayed_session_carries_bytes_both_ways(rendezvous_factory, bucket, rng) -> None:
-    # Given: a node with the relay on by default and a registered listener
-    handle = rendezvous_factory()
+    # Given: a node relaying open buckets and a registered listener
+    handle = rendezvous_factory(args=OPEN_RELAY)
     listener_cid = random_cid(rng)
     requester_cid = random_cid(rng)
     async with RdvClient(handle.port) as listener:
@@ -114,7 +116,7 @@ async def test_a_node_with_the_relay_disabled_refuses_the_session(
 @pytest.mark.asyncio
 async def test_the_session_byte_cap_closes_the_session(rendezvous_factory, bucket, rng) -> None:
     # Given: a node whose relay closes a session after 4 KiB
-    handle = rendezvous_factory(args=("--relay-session-bytes", "4096"))
+    handle = rendezvous_factory(args=(*OPEN_RELAY, "--relay-session-bytes", "4096"))
     listener_cid = random_cid(rng)
     requester_cid = random_cid(rng)
     async with RdvClient(handle.port) as listener:
@@ -159,9 +161,8 @@ async def test_the_session_byte_cap_closes_the_session(rendezvous_factory, bucke
 async def test_a_listener_is_required_before_a_session_can_start(
     rendezvous_factory, bucket, rng
 ) -> None:
-    # Given: a node with the relay on by default and a peer that never opened a
-    # listener
-    handle = rendezvous_factory()
+    # Given: a node relaying open buckets and a peer that never opened a listener
+    handle = rendezvous_factory(args=OPEN_RELAY)
     cid = random_cid(rng)
     target = random_cid(rng)
     async with RdvClient(handle.port) as client:
@@ -176,7 +177,7 @@ async def test_a_listener_is_required_before_a_session_can_start(
 @pytest.mark.asyncio
 async def test_a_bogus_relay_id_attach_is_closed(rendezvous_factory, bucket, rng) -> None:
     # Given: a pending relay session (listener control stream + requester ok)
-    handle = rendezvous_factory(no_rate_limit=True)
+    handle = rendezvous_factory(args=OPEN_RELAY, no_rate_limit=True)
     listener_cid = random_cid(rng)
     requester_cid = random_cid(rng)
     async with RdvClient(handle.port) as listener:
@@ -205,7 +206,7 @@ async def test_a_bogus_relay_id_attach_is_closed(rendezvous_factory, bucket, rng
 @pytest.mark.asyncio
 async def test_attach_from_a_non_listener_is_closed(rendezvous_factory, bucket, rng) -> None:
     # Given: a pending relay session owned by `listener_cid`
-    handle = rendezvous_factory(no_rate_limit=True)
+    handle = rendezvous_factory(args=OPEN_RELAY, no_rate_limit=True)
     listener_cid = random_cid(rng)
     requester_cid = random_cid(rng)
     async with RdvClient(handle.port) as listener:
@@ -237,7 +238,7 @@ async def test_a_closed_listener_makes_new_sessions_unavailable(
     rendezvous_factory, bucket, rng
 ) -> None:
     # Given: a listener whose control stream then closes
-    handle = rendezvous_factory(no_rate_limit=True)
+    handle = rendezvous_factory(args=OPEN_RELAY, no_rate_limit=True)
     listener_cid = random_cid(rng)
     async with RdvClient(handle.port) as listener:
         await listener.exchange(register_frame(listener_cid, bucket))
@@ -274,7 +275,7 @@ async def test_a_private_node_refuses_an_unauthenticated_relay(
 async def test_a_relay_bridges_the_two_transports(rendezvous_factory, bucket, rng) -> None:
     """A TLS/TCP listener and a QUIC requester are paired: the relay is transport-agnostic."""
     # Given: a node whose listener (and acceptor) use TLS/TCP
-    handle = rendezvous_factory(no_rate_limit=True)
+    handle = rendezvous_factory(args=OPEN_RELAY, no_rate_limit=True)
     listener_cid = random_cid(rng)
     requester_cid = random_cid(rng)
     tcp = RdvTcpClient(handle.port)
@@ -317,7 +318,7 @@ async def test_the_bandwidth_cap_throttles_without_dropping(
     rendezvous_factory, bucket, rng
 ) -> None:
     # Given: a node whose aggregate relay throughput is capped at 4 KiB/s
-    handle = rendezvous_factory(args=("--relay-bandwidth", "4"))
+    handle = rendezvous_factory(args=(*OPEN_RELAY, "--relay-bandwidth", "4"))
     listener_cid = random_cid(rng)
     requester_cid = random_cid(rng)
     async with RdvClient(handle.port) as listener:
@@ -352,3 +353,12 @@ async def test_the_bandwidth_cap_throttles_without_dropping(
     # Then: backpressure slows the flow and every byte still arrives
     assert received == payload * 4
     assert elapsed >= 2.0, f"cap not enforced: {elapsed:.2f}s for 16 KiB at 4 KiB/s"
+
+
+@pytest.mark.asyncio
+async def test_an_open_bucket_is_not_relayed_by_default(rendezvous_factory, bucket, rng) -> None:
+    handle = rendezvous_factory()
+    async with RdvClient(handle.port) as client:
+        reply = await client.exchange(_connect(random_cid(rng), random_cid(rng), bucket))
+
+    assert (reply["type"], reply["error"]) == ("relay_error", "relay_unavailable")

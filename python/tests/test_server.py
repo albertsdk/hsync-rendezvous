@@ -113,8 +113,9 @@ async def test_loopback_connection_guard_refuses_and_releases() -> None:
             async with connect("127.0.0.1", port, configuration=client_config):
                 await _wait_open(2)
                 with pytest.raises((ConnectionError, TimeoutError, OSError)):
-                    async with connect("127.0.0.1", port, configuration=client_config):
-                        pass  # the refusal prevents this from completing
+                    async with asyncio.timeout(1.0):
+                        async with connect("127.0.0.1", port, configuration=client_config):
+                            pass  # the refusal is a silent drop
 
             # second's termination reached the server → one slot released
             await _wait_open(1)
@@ -295,6 +296,32 @@ async def test_loopback_private_node_requires_token_on_every_bucket() -> None:
         server.close()
 
 
+class _FailingStream:
+    """A stream whose read raises, with the surface a finished session touches."""
+
+    def __init__(self, message: str) -> None:
+        self.closed = False
+        self._message = message
+
+    async def read(self, _size: int = -1) -> bytes:
+        raise ValueError(self._message)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _IdleStream:
+    """A peer-initiated bidirectional stream that records its refusal."""
+
+    stream_id = 0
+
+    def __init__(self) -> None:
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
+
+
 @pytest.mark.asyncio
 async def test_unexpected_session_failure_is_reported_peer_free(capsys) -> None:
     """A session error is isolated AND visible, without leaking the peer identity.
@@ -308,30 +335,10 @@ async def test_unexpected_session_failure_is_reported_peer_free(capsys) -> None:
     protocol.peer_addr = ("203.0.113.9", 51000)
     protocol.boot_handler = RendezvousHandler()
 
-    class _FailingReader:
-        async def read(self, _size: int) -> bytes:
-            raise ValueError("boom")
+    stream = _FailingStream("boom")
+    await protocol._serve_stream(stream)
 
-    class _Writer:
-        def __init__(self) -> None:
-            self.closed = False
-
-        def is_closing(self) -> bool:
-            return False
-
-        def write(self, _data: bytes) -> None:
-            pass
-
-        async def drain(self) -> None:
-            pass
-
-        def close(self) -> None:
-            self.closed = True
-
-    writer = _Writer()
-    await protocol._serve_stream(_FailingReader(), writer)
-
-    assert writer.closed is True
+    assert stream.closed is True
     err = capsys.readouterr().err
     assert "error: session failed exc=ValueError" in err
     assert "203.0.113.9" not in err
@@ -357,26 +364,9 @@ async def test_unexpected_session_failure_detail_is_debug_only(capsys, monkeypat
     protocol.peer_addr = ("203.0.113.9", 51000)
     protocol.boot_handler = RendezvousHandler()
 
-    class _FailingReader:
-        async def read(self, _size: int) -> bytes:
-            raise ValueError("boom detail")
-
-    class _Writer:
-        def is_closing(self) -> bool:
-            return False
-
-        def write(self, _data: bytes) -> None:
-            pass
-
-        async def drain(self) -> None:
-            pass
-
-        def close(self) -> None:
-            pass
-
     # Debug off: only the class-only always-on line, no detail.
     monkeypatch.setattr(diagnostics, "_enabled", False)
-    await protocol._serve_stream(_FailingReader(), _Writer())
+    await protocol._serve_stream(_FailingStream("boom detail"))
     plain = capsys.readouterr().err
     assert "error: session failed exc=ValueError" in plain
     assert "session failure detail" not in plain
@@ -384,7 +374,7 @@ async def test_unexpected_session_failure_detail_is_debug_only(capsys, monkeypat
 
     # Debug on: the peer-aware sink carries the sanitized message.
     monkeypatch.setattr(diagnostics, "_enabled", True)
-    await protocol._serve_stream(_FailingReader(), _Writer())
+    await protocol._serve_stream(_FailingStream("boom detail"))
     debugged = capsys.readouterr().err
     assert (
         "debug: session failure detail exc=ValueError error=ValueError('boom detail')" in debugged
@@ -453,16 +443,9 @@ def test_a_connection_cannot_pin_more_sessions_than_the_cap() -> None:
     protocol._relay_streams = 0
     protocol._stream_tasks = {object() for _ in range(MAX_SESSIONS_PER_CONNECTION)}
 
-    class _Writer:
-        def __init__(self) -> None:
-            self.closed = False
-
-        def close(self) -> None:
-            self.closed = True
-
-    writer = _Writer()
-    protocol._spawn_stream(object(), writer)
-    assert writer.closed is True
+    stream = _IdleStream()
+    protocol._spawn_stream(stream)
+    assert stream.closed is True
     assert len(protocol._stream_tasks) == MAX_SESSIONS_PER_CONNECTION
 
 
@@ -472,13 +455,6 @@ def test_the_relay_headroom_is_a_separate_budget() -> None:
         MAX_RELAY_STREAMS_PER_CONNECTION,
         MAX_SESSIONS_PER_CONNECTION,
     )
-
-    class _Writer:
-        def __init__(self) -> None:
-            self.closed = False
-
-        def close(self) -> None:
-            self.closed = True
 
     # A listener holds one control stream plus one stream per relayed session:
     # the rendezvous budget is untouched by them...
@@ -492,9 +468,9 @@ def test_the_relay_headroom_is_a_separate_budget() -> None:
     over_relay_budget._relay_streams = MAX_RELAY_STREAMS_PER_CONNECTION
 
     # ...but its own ceiling still refuses further streams.
-    writer = _Writer()
-    over_relay_budget._spawn_stream(object(), writer)
-    assert writer.closed is True
+    stream = _IdleStream()
+    over_relay_budget._spawn_stream(stream)
+    assert stream.closed is True
     assert listener._relay_streams == MAX_SESSIONS_PER_CONNECTION
 
 
@@ -502,7 +478,7 @@ def test_the_relay_headroom_is_a_separate_budget() -> None:
 
 
 def test_guard_sweep_forgets_the_handshake_state_of_quiet_ips() -> None:
-    """Regression: every source IP ever admitted stayed in the handshake map."""
+    """A quiet source leaves the handshake map once its budget is refilled."""
     guard = ConnectionGuard(handshake_rate=1.0, handshake_burst=2, active_max=10)
     for index in range(100):
         ip = f"2001:db8:{index:x}::1"
@@ -524,7 +500,7 @@ def test_guard_caps_the_tracked_source_population() -> None:
 
 
 def test_guard_budgets_one_ipv6_slash_64_as_one_source() -> None:
-    """Regression: every address of a /64 opened a fresh per-IP budget."""
+    """Every address of a /64 spends the same per-source budget."""
     guard = ConnectionGuard(handshake_rate=1.0, handshake_burst=100, active_max=2)
     assert guard.admit("2001:db8:1:2::1", now=0.0)
     assert guard.admit("2001:db8:1:2::2", now=0.0)

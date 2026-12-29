@@ -214,8 +214,8 @@ def test_tcp_bind_failure_exits_three() -> None:
 
 @pytest.mark.asyncio
 async def test_tcp_relay_carries_bytes_both_ways(rendezvous_factory, bucket, rng) -> None:
-    # Given: a node with the relay on and a listener registered over TCP
-    handle = rendezvous_factory()
+    # Given: a node relaying open buckets and a listener registered over TCP
+    handle = rendezvous_factory(args=("--relay-open-buckets",))
     listener_cid = random_cid(rng)
     requester_cid = random_cid(rng)
     listener = RdvTcpClient(handle.port)

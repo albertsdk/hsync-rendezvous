@@ -343,7 +343,7 @@ def _relay_frame(**fields: object) -> dict:
 @pytest.mark.asyncio
 async def test_only_a_matched_tcp_attach_is_exempt_from_admission() -> None:
     """The attach's generic admission is returned; relay_listen/connect stay charged."""
-    handler = RendezvousHandler(enforce_rate_limits=False)
+    handler = RendezvousHandler(enforce_rate_limits=False, relay_open_buckets=True)
     guard = ConnectionGuard(handshake_rate=1000.0, handshake_burst=1000, active_max=100)
     server, port, _identity = await start_tcp_server(
         "127.0.0.1", 0, handler, connection_guard=guard

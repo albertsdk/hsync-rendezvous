@@ -10,8 +10,8 @@ services:
     # The container binds the unprivileged port 8443 (the image runs as a
     # non-root user); the host's public QUIC and TLS/TCP ports are mapped to it
     # (the node serves both transports on the same port). Clients use
-    # RENDEZVOUS_HOST_PORT (default 443) on the host. The data relay is on by
-    # default (add --no-relay to make this a discovery-only node).
+    # RENDEZVOUS_HOST_PORT (default 443) on the host. The data relay serves
+    # token-gated buckets (add --no-relay to make this a discovery-only node).
     command: ["run", "--listen-host", "0.0.0.0", "--listen-port", "8443"]
     ports:
       - "${RENDEZVOUS_HOST_PORT:-443}:8443/udp"
@@ -46,3 +46,9 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    pids_limit: 256

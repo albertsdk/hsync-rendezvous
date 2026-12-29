@@ -141,6 +141,10 @@ cmd_start() {
         --restart unless-stopped
         --read-only
         --tmpfs /tmp
+        --cap-drop ALL
+        --security-opt no-new-privileges
+        --memory 512m
+        --pids-limit 256
         -p "${RENDEZVOUS_HOST_PORT}:${CONTAINER_PORT}/udp"
         -p "${RENDEZVOUS_HOST_PORT}:${CONTAINER_PORT}/tcp"
         # Run under the invoking user's ids so the bind-mounted identity

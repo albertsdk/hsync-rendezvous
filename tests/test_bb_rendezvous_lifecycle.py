@@ -460,7 +460,9 @@ def test_relay_quota_flags_are_reported_in_the_banner(rendezvous_factory) -> Non
 
     # Then: every configured quota is advertised (the operator's only receipt)
     assert "256 KiB/s" in banner
-    assert "4096 bytes/session" in banner
+    assert "per session 4096 bytes" in banner
+    assert "3600s" in banner
+    assert "token-gated buckets" in banner
     assert "idle 45s" in banner
 
 

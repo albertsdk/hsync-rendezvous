@@ -20,7 +20,7 @@ implements the same contract from the schema and vectors.
 | Record | `python/src/hsync_rendezvous/core/routing.py::PeerRecord` | RAM-only entry keyed `(cid, bucket, group)` |
 | Table | `python/src/hsync_rendezvous/core/routing.py::RoutingTable` | Bounded registry; single event loop, no lock |
 | Limiter | `hsync-common/hsync_common/ratelimit.py::TokenBucketLimiter` | Shared token bucket; `has_tokens` peek, LRU `max_keys`, `evict_stale`, `refund` |
-| Ceilings | `python/src/hsync_rendezvous/core/resources.py::ResourceLimits` | Host-derived caps (records, per-bucket, per-group, limiter keys, connections, relay sessions) |
+| Ceilings | `python/src/hsync_rendezvous/core/resources.py::ResourceLimits` | Host-derived caps (records, per-bucket, per-group, per-source, limiter keys, connections, relay sessions) |
 | Identity | `python/src/hsync_rendezvous/core/identity.py::NodeIdentity` | Cert + key; `fingerprint` is the `sha256:<hex>` leaf-DER digest clients pin |
 
 ## Invariants & gotchas
