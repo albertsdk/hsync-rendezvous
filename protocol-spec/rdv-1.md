@@ -61,7 +61,7 @@ needs no inbound observation on a stream it initiated.
 - **Demultiplexing**: a datagram whose first two bytes are `0x00 0x01` (binding
   request), whose bytes 4–7 are the magic cookie `0x2112A442`, whose attribute
   length is a multiple of four and within the node's bound
-  (`python/src/hsync_rendezvous/core/limits.py::STUN_MAX_REQUEST_BYTES`), and that has
+  (`hsync-common/hsync_common/stun.py::STUN_MAX_REQUEST_BYTES`), and that has
   no trailing bytes is STUN; everything else goes to the QUIC stack unchanged. The
   check runs **before** aioquic's connection-id demultiplexing (a binding request
   has no connection id to route on).

@@ -46,6 +46,7 @@ from hsync_common.protocol.rendezvous import (
     RdvRelayConnect,
     RdvRelayListen,
 )
+from hsync_common.ratelimit import KeyedCounter
 from hsync_common.streams import close_writer
 
 from hsync_rendezvous.core.diagnostics import debug_event, debug_log
@@ -129,8 +130,8 @@ class RelayRegistry:
         self._listeners: dict[tuple[str, str, str | None], Listener] = {}
         self._pending: dict[str, Pending] = {}
         self._sessions = 0
-        self._per_ip: dict[str, int] = {}
-        self._per_bucket: dict[str, int] = {}
+        self._per_ip = KeyedCounter()
+        self._per_bucket = KeyedCounter()
         # Aggregate byte-rate cap with a per-source fair share (relay_shaper).
         self._shaper = (
             RelayShaper(float(quotas.bytes_per_second)) if quotas.bytes_per_second else None
@@ -454,13 +455,12 @@ class RelayRegistry:
             return False
         free = self.quotas.max_sessions - self._sessions
         share = min(self.quotas.max_sessions_per_ip, max(2, free // 8))
-        if self._per_ip.get(source, 0) >= share:
+        if self._per_ip.count(source) >= share:
             return False
-        if self._per_bucket.get(bucket, 0) >= self.quotas.max_sessions_per_bucket:
+        if not self._per_bucket.acquire(bucket, self.quotas.max_sessions_per_bucket):
             return False
+        self._per_ip.acquire(source)
         self._sessions += 1
-        self._per_ip[source] = self._per_ip.get(source, 0) + 1
-        self._per_bucket[bucket] = self._per_bucket.get(bucket, 0) + 1
         return True
 
     def _release(self, session: Pending) -> None:
@@ -469,15 +469,8 @@ class RelayRegistry:
             return
         session.reserved = False
         self._sessions = max(0, self._sessions - 1)
-        for counters, key in (
-            (self._per_ip, session.dialer_source),
-            (self._per_bucket, session.bucket),
-        ):
-            current = counters.get(key, 0) - 1
-            if current > 0:
-                counters[key] = current
-            else:
-                counters.pop(key, None)
+        self._per_ip.release(session.dialer_source)
+        self._per_bucket.release(session.bucket)
 
     def close(self) -> None:
         """Drop every listener and pending session (shutdown path)."""

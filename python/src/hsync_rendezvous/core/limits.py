@@ -93,10 +93,6 @@ TCP_LISTEN_BACKLOG = 100
 STUN_RATE_PER_SECOND = 5
 STUN_BURST_PER_IP = 20
 STUN_MAX_TRACKED_IPS = 16384
-# A binding request carries at most a few small attributes (none of which the
-# node reads); anything larger is junk, rejected before it costs more than a
-# length check.
-STUN_MAX_REQUEST_BYTES = 64
 
 __all__ = [
     "CONNECTION_ACTIVE_MAX_PER_IP",
@@ -115,7 +111,6 @@ __all__ = [
     "SESSION_TIMEOUT",
     "STREAM_LINGER_TIMEOUT",
     "STUN_BURST_PER_IP",
-    "STUN_MAX_REQUEST_BYTES",
     "STUN_MAX_TRACKED_IPS",
     "STUN_RATE_PER_SECOND",
     "TCP_HANDSHAKE_TIMEOUT",

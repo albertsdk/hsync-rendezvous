@@ -18,13 +18,13 @@ from __future__ import annotations
 
 from hsync_common.net import source_budget_key
 from hsync_common.ratelimit import TokenBucketLimiter
+from hsync_common.stun import STUN_MAX_REQUEST_BYTES
 from hsync_common.stun import binding_response as _binding_response
 from hsync_common.stun import is_binding_request as _is_binding_request
 
 from hsync_rendezvous.core.diagnostics import debug_event
 from hsync_rendezvous.core.limits import (
     STUN_BURST_PER_IP,
-    STUN_MAX_REQUEST_BYTES,
     STUN_MAX_TRACKED_IPS,
     STUN_RATE_PER_SECOND,
 )
@@ -38,11 +38,7 @@ __all__ = [
 
 
 def is_binding_request(data: bytes) -> bool:
-    """Whether *data* is one binding request, within the node's size bound.
-
-    The wire rules live in ``hsync_common.stun`` (shared with the client); this
-    wrapper applies the node's own :data:`STUN_MAX_REQUEST_BYTES`.
-    """
+    """Whether *data* is one binding request within :data:`STUN_MAX_REQUEST_BYTES`."""
     return _is_binding_request(data, max_request_bytes=STUN_MAX_REQUEST_BYTES)
 
 
