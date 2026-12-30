@@ -22,10 +22,11 @@ from hsync_rendezvous.server import (
     MAX_FRAME_BYTES,
     RDV_ALPN,
     ConnectionGuard,
+    NodeIdentity,
     RendezvousTcpProtocol,
     build_tls_context,
     make_identity,
-    start_tcp_server,
+    start_tcp_servers,
 )
 from hsync_rendezvous.transport.tcp import TcpListener
 
@@ -46,6 +47,21 @@ def _client_context(*, alpn: str | None = RDV_ALPN) -> ssl.SSLContext:
     if alpn is not None:
         context.set_alpn_protocols([alpn])
     return context
+
+
+async def _start_tcp_server(
+    host: str,
+    port: int,
+    handler: RendezvousHandler,
+    *,
+    identity: NodeIdentity | None = None,
+    connection_guard: ConnectionGuard | None = None,
+) -> tuple[TcpListener, int, NodeIdentity]:
+    """Start one listener and return ``(server, bound_port, identity)``."""
+    servers, ports, identity, _ = await start_tcp_servers(
+        host, [port], handler, identity=identity, connection_guard=connection_guard
+    )
+    return servers[0], ports[0], identity
 
 
 async def _exchange(
@@ -156,7 +172,7 @@ def test_tcp_protocol_exempt_is_idempotent_and_blocks_release() -> None:
 async def test_loopback_register_query_tags_tcp_proto() -> None:
     """A TCP register→ack echoes the observed source with ``proto: tcp``."""
     handler = RendezvousHandler(enforce_rate_limits=False)
-    server, port, _identity = await start_tcp_server("127.0.0.1", 0, handler)
+    server, port, _identity = await _start_tcp_server("127.0.0.1", 0, handler)
     try:
         ack = await _exchange(port, _register_frame())
         assert ack["type"] == "ack"
@@ -180,7 +196,7 @@ async def test_endpointless_register_is_relayed_without_candidates() -> None:
     loopback address they can never use).
     """
     handler = RendezvousHandler(enforce_rate_limits=False)
-    server, port, _identity = await start_tcp_server("127.0.0.1", 0, handler)
+    server, port, _identity = await _start_tcp_server("127.0.0.1", 0, handler)
     try:
         await _exchange(port, _register_frame(endpoints=[]))
         response = await _exchange(port, _query_frame())
@@ -195,7 +211,7 @@ async def test_endpointless_register_is_relayed_without_candidates() -> None:
 async def test_pipelined_frames_on_one_connection() -> None:
     """The node keeps reading after a reply, so one connection carries several frames."""
     handler = RendezvousHandler(enforce_rate_limits=False)
-    server, port, _identity = await start_tcp_server("127.0.0.1", 0, handler)
+    server, port, _identity = await _start_tcp_server("127.0.0.1", 0, handler)
     try:
         context = _client_context()
         reader, writer = await asyncio.open_connection(
@@ -218,7 +234,7 @@ async def test_pipelined_frames_on_one_connection() -> None:
 async def test_alpn_mismatch_is_refused() -> None:
     """A client offering a different ALPN is closed before any frame is served."""
     handler = RendezvousHandler(enforce_rate_limits=False)
-    server, port, _identity = await start_tcp_server("127.0.0.1", 0, handler)
+    server, port, _identity = await _start_tcp_server("127.0.0.1", 0, handler)
     try:
         context = _client_context(alpn="hsync-other/1")
         reader, writer = await asyncio.open_connection(
@@ -239,7 +255,7 @@ async def test_admission_refused_before_handshake() -> None:
     """An IP out of handshake budget is refused before any TLS handshake work."""
     handler = RendezvousHandler(enforce_rate_limits=False)
     guard = ConnectionGuard(handshake_rate=0.001, handshake_burst=1, active_max=10)
-    server, port, _identity = await start_tcp_server(
+    server, port, _identity = await _start_tcp_server(
         "127.0.0.1", 0, handler, connection_guard=guard
     )
     context = _client_context()
@@ -269,7 +285,7 @@ async def test_handshake_timeout_releases_admission(monkeypatch) -> None:
     monkeypatch.setattr(tcp_mod, "TCP_HANDSHAKE_TIMEOUT", 0.2)
     handler = RendezvousHandler(enforce_rate_limits=False)
     guard = ConnectionGuard(handshake_rate=1000.0, handshake_burst=1000, active_max=10)
-    server, port, _identity = await start_tcp_server(
+    server, port, _identity = await _start_tcp_server(
         "127.0.0.1", 0, handler, connection_guard=guard
     )
     try:
@@ -288,7 +304,7 @@ async def test_handshake_timeout_releases_admission(monkeypatch) -> None:
 async def test_oversized_frame_closes_the_session() -> None:
     """A frame past the 8 KiB bound is refused and the connection closed."""
     handler = RendezvousHandler(enforce_rate_limits=False)
-    server, port, _identity = await start_tcp_server("127.0.0.1", 0, handler)
+    server, port, _identity = await _start_tcp_server("127.0.0.1", 0, handler)
     try:
         context = _client_context()
         reader, writer = await asyncio.open_connection(
@@ -313,7 +329,7 @@ async def test_idle_connection_is_reaped(monkeypatch) -> None:
 
     monkeypatch.setattr(tcp_mod, "RDV_IDLE_TIMEOUT", 0.2)
     handler = RendezvousHandler(enforce_rate_limits=False)
-    server, port, _identity = await start_tcp_server("127.0.0.1", 0, handler)
+    server, port, _identity = await _start_tcp_server("127.0.0.1", 0, handler)
     try:
         context = _client_context()
         reader, writer = await asyncio.open_connection(
@@ -345,7 +361,7 @@ async def test_only_a_matched_tcp_attach_is_exempt_from_admission() -> None:
     """The attach's generic admission is returned; relay_listen/connect stay charged."""
     handler = RendezvousHandler(enforce_rate_limits=False, relay_open_buckets=True)
     guard = ConnectionGuard(handshake_rate=1000.0, handshake_burst=1000, active_max=100)
-    server, port, _identity = await start_tcp_server(
+    server, port, _identity = await _start_tcp_server(
         "127.0.0.1", 0, handler, connection_guard=guard
     )
     context = _client_context()

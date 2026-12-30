@@ -79,7 +79,6 @@ __all__ = [
     "rotation_hint",
     "start_server",
     "start_servers",
-    "start_tcp_server",
     "start_tcp_servers",
 ]
 
@@ -225,27 +224,3 @@ async def start_tcp_servers(
     if not servers and first_error is not None:
         raise first_error
     return servers, bound_ports, identity, failures
-
-
-async def start_tcp_server(
-    host: str,
-    port: int,
-    handler: RendezvousHandler,
-    *,
-    identity: NodeIdentity | None = None,
-    connection_guard: ConnectionGuard | None = None,
-) -> tuple[TcpListener, int, NodeIdentity]:
-    """Start a single TLS/TCP listener and return ``(server, bound_port, identity)``.
-
-    Single-port form of :func:`start_tcp_servers` — the common one-listener case.
-    ``connection_guard`` adds the node-side per-IP handshake budget and
-    active-connection cap, charged before the TLS handshake.
-    """
-    servers, bound_ports, identity, _ = await start_tcp_servers(
-        host,
-        [port],
-        handler,
-        identity=identity,
-        connection_guard=connection_guard,
-    )
-    return servers[0], bound_ports[0], identity

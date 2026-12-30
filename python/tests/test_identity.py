@@ -13,7 +13,7 @@ import stat
 
 import pytest
 from cryptography import x509
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
 from hsync_common import ssl_utils
 
 from hsync_rendezvous.server import (
@@ -171,8 +171,8 @@ def _write_identity(path, key) -> None:
 @pytest.mark.parametrize(
     "key_factory",
     [
-        lambda: ssl_utils.generate_rsa_private_key(),
-        lambda: ssl_utils.generate_ed25519_private_key(),
+        lambda: rsa.generate_private_key(public_exponent=65537, key_size=2048),
+        ed25519.Ed25519PrivateKey.generate,
     ],
 )
 def test_load_identity_rejects_non_ecdsa(tmp_path, key_factory):

@@ -14,8 +14,8 @@ Scope (deliberate): pure call paths only.
     - ``upnp``: ``_parse_ssdp_response`` / ``is_private_http_location`` /
       ``is_lan_unicast_address`` / ``_control_url_on_base`` and the full
       reply-to-fetch gate of ``_first_igd_location``.
-    - ``tokens``: ``is_valid_bucket_token`` / ``verify_bucket_token`` /
-      ``derive_bucket_token`` on arbitrary text.
+    - ``tokens``: ``is_valid_bucket_token`` / ``derive_bucket_token`` on arbitrary
+      text.
 
 A coverage-guided driver (``fuzz/fuzz_guided.py``, arc feedback through
 ``coverage.py``) builds on the same generators and invariants; libFuzzer
@@ -46,7 +46,6 @@ from hsync_common import upnp
 from hsync_common.protocol.rdv_tokens import (
     derive_bucket_token,
     is_valid_bucket_token,
-    verify_bucket_token,
 )
 from pydantic import SecretStr
 
@@ -430,16 +429,9 @@ def assert_reply(raw: bytes, out: bytes | RelayHandoff | None) -> None:
 def _fuzz_tokens(rng: random.Random) -> None:
     """Token helpers: pure, boolean-domain, never raising on arbitrary text."""
     text = next(random_lines(rng)).decode("utf-8", errors="replace")
-    expected = "ab" * 32
-    ok = is_valid_bucket_token(text)
-    _check(isinstance(ok, bool), "is_valid_bucket_token domain", text)
-    result = verify_bucket_token(expected, text)
-    _check(isinstance(result, bool), "verify_bucket_token domain", text)
-    _check(verify_bucket_token(expected, expected) is True, "self-verify must be true", expected)
-    _check(len(derive_bucket_token(b"seed", text, NODE_FP)) == 64, "derived token shape", text)
-    if ok and not result:
-        # A grammar-valid token that is itself the expectation must verify.
-        _check(verify_bucket_token(text, text) is True, "valid token self-verify", text)
+    _check(isinstance(is_valid_bucket_token(text), bool), "is_valid_bucket_token domain", text)
+    derived = derive_bucket_token(b"seed", text, NODE_FP)
+    _check(is_valid_bucket_token(derived), "derived token shape", text)
 
 
 _SSDP_TEXTS = (

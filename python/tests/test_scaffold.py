@@ -7,7 +7,7 @@ language-neutral black-box suite.
 
 from __future__ import annotations
 
-from hsync_common.protocol.rdv_tokens import derive_bucket_token, verify_bucket_token
+from hsync_common.protocol.rdv_tokens import derive_bucket_token
 from hsync_common.ratelimit import TokenBucketLimiter
 
 from hsync_rendezvous.core.routing import PeerRecord, RoutingTable
@@ -18,16 +18,12 @@ NODE_FP = "sha256:" + "ab" * 32  # the identity the tested node serves
 FP = "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899"
 
 
-def test_bucket_token_derivation_and_verify() -> None:
+def test_bucket_token_derivation() -> None:
     key = b"supersecret"
     token = derive_bucket_token(key, "shared", NODE_FP)
     assert len(token) == 64
     assert token == derive_bucket_token(key, "shared", NODE_FP)  # deterministic
     assert token != derive_bucket_token(key, "other", NODE_FP)  # bucket-scoped
-    assert verify_bucket_token(token, token) is True
-    assert verify_bucket_token(token, None) is False
-    assert verify_bucket_token(token, "0" * 64) is False
-    assert verify_bucket_token(token, "short") is False
 
 
 def test_routing_table_upsert_prune_sample() -> None:
