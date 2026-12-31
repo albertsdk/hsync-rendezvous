@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - UPnP: when the router refuses to refresh the mapping (after a reboot, for
   example), the node finds the router again and re-maps its port instead of
   retrying the old gateway forever.
+- `compile.sh`: with a prerelease version, the `rpm-all` install command names
+  the right file.
 
 ## [1.2.0] - 2026-12-05
 

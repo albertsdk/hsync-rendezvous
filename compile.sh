@@ -808,8 +808,9 @@ build_rpm() {
 # Build .rpm packages for x86_64 and aarch64 via Docker + qemu on the Rocky 9
 # baseline (separate binary build from the Debian one).
 build_rpm_all() {
-    local version
+    local version rpm_version
     version="$(get_version)"
+    rpm_version="$(_semver_to_rpm "${version}")"
 
     log_step "Building ${RPM_PKG_NAME} v${version} for x86_64 and aarch64..."
 
@@ -919,7 +920,7 @@ build_rpm_all() {
     echo -e "  ${BOLD}Language:${RESET}  ${DEB_LANGUAGE}"
     echo -e "  ${BOLD}Output:${RESET}    ${out_abs}/"
     echo
-    echo -e "${DIM}Install with:  sudo dnf install ${out_abs}/${RPM_PKG_NAME}-${version}-1.el9.<arch>.rpm${RESET}"
+    echo -e "${DIM}Install with:  sudo dnf install ${out_abs}/${RPM_PKG_NAME}-${rpm_version}-1.el9.<arch>.rpm${RESET}"
 }
 
 # -----------------------------------------------------------------------------
